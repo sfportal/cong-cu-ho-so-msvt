@@ -392,7 +392,93 @@ function buonHoOcc(O) {
     L(O("v_phy", "b8", 30, "Thấp", "thucong"), "50%"),
   ];
 }
-const PROC_TEMPLATES = [["buonho", "Quy trình Buôn Hồ (chuẩn)", buonHoConfig], ["daklak", "Quy trình Đắk Lắk", defaultConfig]];
+/* ============================================================ process template: Ea Kly (HTX Nông nghiệp Xanh Krông Pắk, vùng 07, vụ 9–9) */
+// Lấy từ sổ nhật ký canh tác mẫu Vùng 07 HTXNNX, xã Ea Kly (19/01–14/11/2026): làm bông tháng 1, hoa tháng 3, thu hoạch 07/08–06/09.
+// Tên thuốc đã sửa chính tả theo rà soát 28/11/2026; cách ly lấy 14 ngày như mẫu Buôn Hồ (đã có góp ý chuyên gia), phải đối chiếu nhãn.
+// Giai đoạn chăm cơi đọt (21/11–18/01) sổ mẫu chưa ghi dòng nào: chỉ đặt việc chăm sóc, không thêm phân thuốc.
+// Bỏ khỏi mẫu: "thuốc vua rầy" (24/03) và "cropkote" (01/07) vì chưa rõ tên, hoạt chất.
+function eaKlyConfig(xa) {
+  const st = [["k1", "Sau thu hoạch", "采后期", 75], ["k2", "Chăm cơi đọt", "养梢期", 59], ["k3", "Làm bông", "催花期", 36],
+    ["k4", "Dưỡng bông", "养花期", 15], ["k5", "Xổ nhụy – thụ phấn", "开花授粉期", 13, true], ["k6", "Đậu trái non", "坐果期", 18],
+    ["k7", "Dưỡng trái", "果实膨大期", 118], ["k8", "Trái già – thu hoạch", "成熟采收期", 31]].map(([id, vn, cn, days, hoa]) => ({ id, vn, cn, days, hoa: !!hoa }));
+  // [id, tên, hoạt chất, loại, liều, kg/cây, đơn vị, cách ly, nồng độ /100 lít, đơn vị nồng độ]
+  const pr = [
+    ["e_hc", "Phân gà ủ hoai + hữu cơ vi sinh", "Chất hữu cơ, vi sinh vật có ích", "huuco", "", 5, "kg", "", "", ""],
+    ["e_voi", "Vôi", "Ca(OH)2", "khac", "2 kg/100 lít nước", "", "", "", "", ""],
+    ["e_nofara", "Nofara 35WG + Exceed 440EC", "Thiamethoxam 350 g/kg; Profenofos", "sau", "Theo hướng dẫn nhãn", "", "", 14, "", ""],
+    ["e_mm", "Mancozeb + Bìnhtaxyl", "Mancozeb; Metalaxyl", "benh", "Theo hướng dẫn nhãn", "", "", 14, "", ""],
+    ["e_1060", "Phân bón lá 10-60-10 + Bo", "N 10%, P2O5 60%, K2O 10%; Bo", "phanla", "Theo hướng dẫn nhãn", "", "", "", "", ""],
+    ["e_pyramite", "Pyramite 111", "Pyridaben; Sulfur", "sau", "Theo hướng dẫn nhãn", "", "", 14, "", ""],
+    ["e_movento", "Movento 150OD", "Spirotetramat 150 g/l", "sau", "Theo hướng dẫn nhãn", "", "", 14, "", ""],
+    ["e_kno3", "KNO3 Bình Điền", "KNO3", "phanla", "Theo hướng dẫn nhãn", "", "", "", "", ""],
+    ["e_antracol", "Antracol 70WP", "Propineb 70%", "benh", "Theo hướng dẫn nhãn", "", "", 14, "", ""],
+    ["e_301010", "Phân bón lá 30-10-10+TE + Combi + Canxi-Bo", "N 30%, P2O5 10%, K2O 10% + TE; Ca, B", "phanla", "Theo hướng dẫn nhãn", "", "", "", "", ""],
+    ["e_212121", "Phân bón lá 21-21-21 + Bo + rong biển + Fulvic + Combi", "N 21%, P2O5 21%, K2O 21%; Bo; rong biển; Fulvic", "phanla", "Theo hướng dẫn nhãn", "", "", "", "", ""],
+    ["e_153015", "Phân bón lá 15-30-15 + Amino + Combi + Bo", "N 15%, P2O5 30%, K2O 15%; Amino acid; Bo", "phanla", "Theo hướng dẫn nhãn", "", "", "", "", ""],
+    ["e_cropkote", "Cropkote Sâu rầy 65EC", "Acetamiprid; Buprofezin; Emamectin benzoate", "sau", "Theo hướng dẫn nhãn", "", "", 14, "", ""],
+    ["e_npk12", "NPK 12-12-17", "N 12%, P2O5 12%, K2O 17%", "phan", "", 0.5, "kg", "", "", ""],
+    ["e_632", "Phân bón lá 6-32-32 + 0-8-54 + Amino + Mg-Bo", "N 6%, P2O5 32%, K2O 32%; P2O5 8%, K2O 54%; Amino acid; Mg, B", "phanla", "Theo hướng dẫn nhãn", "", "", "", "", ""],
+    ["e_ridomil", "Ridomil Gold + Amistar Top", "Metalaxyl-M + Mancozeb; Azoxystrobin + Difenoconazole", "benh", "Theo hướng dẫn nhãn", "", "", 14, "", ""],
+    ["e_mataxyl", "Mataxyl + Kanamin + Toba Morph", "Metalaxyl; Kasugamycin + Copper Oxychloride; Dimethomorph", "benh", "Theo hướng dẫn nhãn", "", "", 14, "", ""],
+  ].map(([id, ten, hoatChat, loai, lieu, perTree, donVi, phi, nd, ndDv]) => ({ id, ten, hoatChat, loai, lieu, perTree, donVi, phi, nd, ndDv, dk: false }));
+  const T = (stage, offset, kind, vn, cn, prod = "", dose = "") => ({ id: uid(), stage, offset, repeat: 0, kind, vn, cn, prod, dose });
+  const tasks = [
+    // ngày bắt đầu vụ 07/09 (ngay sau đợt thu hoạch cuối 06/09)
+    T("k1", 3, "bon", "Bón phân hữu cơ phục hồi cây sau thu hoạch, tưới nước", "采后施有机肥恢复树势，浇水", "e_hc"),
+    T("k1", 11, "cham", "Cắt cành, tỉa cành; thu gom cành sâu, bệnh để tiêu hủy", "修剪枝条；收集病虫枝集中销毁"),
+    T("k1", 28, "phun", "Phun nước vôi trị rêu, địa y trên thân cành", "喷施石灰水防治枝干苔藓、地衣", "e_voi"),
+    T("k1", 43, "phun", "Phun thuốc trừ sâu, rầy hại đọt non", "喷药防治嫩梢害虫、木虱", "e_nofara"),
+    T("k1", 59, "phun", "Phun thuốc phòng trừ nấm bệnh (xì mủ, thối gốc)", "喷药防治真菌病害（流胶、根腐）", "e_mm"),
+    T("k1", 68, "cham", "Tưới nước giữ ẩm", "浇水保湿"),
+    T("k2", 10, "cham", "Kiểm tra cơi đọt, lá non và tình trạng sâu hại", "检查新梢、嫩叶及虫害情况"),
+    T("k2", 25, "cham", "Tưới nước giữ ẩm, vệ sinh gốc", "浇水保湿，清洁根部"),
+    T("k2", 45, "cham", "Kiểm tra độ thành thục của lá, chuẩn bị làm bông", "检查叶片成熟度，准备催花"),
+    T("k3", 0, "phun", "Phun phân bón lá tạo mầm hoa", "喷施叶面肥促花芽", "e_1060"),
+    T("k3", 8, "phun", "Phun thuốc phòng nhện đỏ", "喷药预防红蜘蛛", "e_pyramite"),
+    T("k3", 18, "phun", "Phun thuốc phòng rệp sáp, rầy", "喷药预防粉蚧、木虱", "e_movento"),
+    T("k3", 24, "phun", "Phun phân bón lá tạo mầm hoa", "喷施叶面肥促花芽", "e_kno3"),
+    T("k3", 32, "bon", "Bón phân hữu cơ, quản lý dinh dưỡng", "施有机肥，营养管理", "e_hc"),
+    T("k4", 0, "phun", "Phun thuốc bảo vệ bông", "喷药保护花蕾", "e_antracol"),
+    T("k4", 8, "phun", "Phun phân bón lá dinh dưỡng nuôi bông", "喷施叶面肥养花", "e_301010"),
+    T("k5", 0, "cham", "Tỉa bông, tưới nước", "疏花，浇水"),
+    T("k5", 6, "cham", "Tưới nước", "浇水"),
+    T("k5", 11, "cham", "Tưới nước, theo dõi đậu trái", "浇水，监测坐果情况"),
+    T("k6", 0, "phun", "Phun phân bón lá nuôi trái non, mở lá", "喷施叶面肥养幼果、促叶", "e_212121"),
+    T("k6", 10, "phun", "Phun thuốc trừ rệp sáp", "喷药防治粉蚧", "e_movento"),
+    T("k7", 0, "phun", "Phun phân bón lá dưỡng trái", "喷施叶面肥养果", "e_153015"),
+    T("k7", 8, "phun", "Phun thuốc trừ sâu ăn trái, rầy", "喷药防治食果害虫、木虱", "e_cropkote"),
+    T("k7", 15, "phun", "Phun phân bón lá dưỡng trái", "喷施叶面肥养果", "e_153015"),
+    T("k7", 21, "cham", "Làm cỏ (cắt cỏ, giữ thảm cỏ quanh gốc)", "除草（割草，保留树盘周围草被）"),
+    T("k7", 40, "cham", "Làm cỏ (cắt cỏ, giữ thảm cỏ quanh gốc)", "除草（割草，保留树盘周围草被）"),
+    T("k7", 55, "bon", "Bón phân nuôi trái, tưới nước", "施养果肥，浇水", "e_npk12"),
+    T("k7", 64, "phun", "Phun phân bón lá dưỡng trái", "喷施叶面肥养果", "e_632"),
+    T("k7", 81, "phun", "Phun thuốc phòng trừ nấm bệnh", "喷药防治真菌病害", "e_ridomil"),
+    T("k7", 93, "phun", "Phun phân bón lá dưỡng trái", "喷施叶面肥养果", "e_632"),
+    T("k7", 104, "phun", "Phun thuốc phòng trừ nấm bệnh (lần cuối trước thu hoạch)", "喷药防治真菌病害（采前最后一次）", "e_mataxyl"),
+    T("k8", 0, "cham", "Ngừng thuốc BVTV và phân bón; kiểm tra độ chín trái, thời gian cách ly", "停止使用农药和肥料；检查果实成熟度及安全间隔期"),
+    T("k8", 2, "thu", "Thu hoạch trái đạt độ chín, cắt cuống đúng kỹ thuật", "采收达到成熟度的果实，按技术要求剪果柄"),
+    T("k8", 20, "thu", "Phân loại, sơ chế, bảo quản trái nơi thoáng mát; vệ sinh dụng cụ thu hoạch", "果实分级、初加工并于阴凉处存放；清洁采收工具"),
+  ];
+  const base = defaultConfig(xa);
+  const pmap = { v_heo: "e_mm", v_phy: "e_ridomil", v_rs: "e_movento", v_rsb: "e_movento", v_rst: "e_movento", v_ray: "e_nofara", v_sdt: "e_cropkote", v_sal: "e_cropkote", v_sab: "e_cropkote", v_tt: "e_antracol", v_rhi: "e_ridomil" };
+  const pests = base.pests.map(p => ({ ...p, prod: pmap[p.id] ?? "", ...(p.id === "v_ray" ? { thang: "10-4" } : {}) }));  // sổ mẫu phun trừ rầy cả tháng 10
+  pests.splice(pests.length - 1, 0,
+    { id: "v_nhen", vn: "Nhện đỏ", cn: "红蜘蛛", sci: "Tetranychidae", viTri: "Lá, đọt non", viTriCn: "叶片、嫩梢", bpHoa: "Phun {P}, theo dõi mật độ", bpHoaCn: "喷施{P}，监测密度", bpTc: "Tưới phun mưa rửa tán, theo dõi mật độ", bpTcCn: "喷水冲洗树冠，监测密度", prod: "e_pyramite", thang: "1-5", trap: false });
+  // diễn biến sâu bệnh mẫu: lần hóa học đặt 2 ngày trước lần phun cùng thuốc trong quy trình; không đưa đối tượng kiểm dịch (ruồi đục quả, rệp sáp, sâu đục quả) vào mẫu
+  const O = (pest, stage, offset, muc, xuLy, prod = "", lots = "") => ({ id: uid(), pest, stage, offset, muc, xuLy, prod, thoiTiet: "", soLuong: "", lots });
+  const occ = [
+    O("v_ray", "k1", 41, "Thấp", "hoa", "e_nofara"),
+    O("v_phy", "k1", 57, "Thấp", "hoa", "e_mm"),
+    O("v_heo", "k2", 10, "Thấp", "thucong", "", "60%"),
+    O("v_sal", "k2", 15, "Thấp", "thucong", "", "50%"),
+    O("v_nhen", "k3", 6, "Trung bình", "hoa", "e_pyramite"),
+    O("v_sab", "k4", 5, "Thấp", "thucong", "", "50%"),
+    O("v_tt", "k7", 40, "Thấp", "thucong"),
+    O("v_phy", "k7", 79, "Trung bình", "hoa", "e_ridomil"),
+  ];
+  return { ...base, mau: "eakly", xa, seasonStart: "07/09", lechNgay: 6, stages: st, tasks, products: pr, pests, occ };
+}
+const PROC_TEMPLATES = [["buonho", "Quy trình Buôn Hồ (chuẩn)", buonHoConfig], ["eakly", "Quy trình Ea Kly", eaKlyConfig], ["daklak", "Quy trình Đắk Lắk", defaultConfig]];
 // new commune: Quy trình Buôn Hồ là mẫu chuẩn cho mọi xã/phường; Quy trình Đắk Lắk vẫn chọn được ở tab Quy trình
 function newCommuneConfig(xa, info) { return buonHoConfig(xa); }
 
