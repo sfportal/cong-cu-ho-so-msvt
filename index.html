@@ -593,7 +593,7 @@ function importRegion(data) {
     if (old.qPhotos) {
       data.qPhotos = {};
       for (const [k, v] of Object.entries(old.qPhotos)) if (!k.startsWith("lot_")) data.qPhotos[k] = v;
-      for (const ol of old.lots || []) { const v = old.qPhotos[lotKey(ol)]; if (!v || !v.length) continue; const nl = data.lots.find(l => norm(l.ma) === norm(ol.ma) && hoKey(l.chu) === hoKey(ol.chu)) || data.lots.find(l => norm(l.ma) === norm(ol.ma) && norm(l.chu) === norm(ol.chu)); if (nl) data.qPhotos[lotKey(nl)] = v; }
+      for (const ol of old.lots || []) { const v = old.qPhotos[lotKey(ol)]; if (!v || !v.length) continue; const nl = data.lots.find(l => norm(l.ma) === norm(ol.ma) && sdtKey(l.sdt) && sdtKey(l.sdt) === sdtKey(ol.sdt)) || data.lots.find(l => norm(l.ma) === norm(ol.ma) && hoKey(l.chu) === hoKey(ol.chu)) || data.lots.find(l => norm(l.ma) === norm(ol.ma) && norm(l.chu) === norm(ol.chu)); if (nl) data.qPhotos[lotKey(nl)] = v; }
     }
   }
   data.id = id;
@@ -701,7 +701,7 @@ async function parseDossierZip(file) {
     let pic = pics.find(p => !p.used && p.who === norm(ten) && ma && norm(p.code) === norm(ma));
     if (!pic && !ma) pic = pics.find(p => !p.used && p.who === norm(ten) && !lotRows.some(r => norm(col(r, "Họ tên")) === p.who && col(r, "Số tờ") && norm(p.code).startsWith(norm("DC" + col(r, "Số tờ")))));
     if (pic) { pic.used = true; if (!ma) ma = pic.code; }
-    lots.push({ id: uid(), ma: ma || `LO${lots.length + 1}`, sdt: f.sdt, chu: ten, dienTich: num(String(col(o, "Diện tích")).replace(",", ".")), giong: "", slDk: 0, slTt: 0, soCay: 0, namTrong: "",
+    lots.push({ id: uid(), ma: ma || `LO${lots.length + 1}`, sdt: f.sdt, cccd: f.cccd, chu: ten, dienTich: num(String(col(o, "Diện tích")).replace(",", ".")), giong: "", slDk: 0, slTt: 0, soCay: 0, namTrong: "",
       toaDo: col(o, "GPS").replace(/\s+/g, ""), diaChiDC: "", to, thua, hinhThuc: "", xen: "", tyLeXen: "", _key: key, _pic: pic || null });
   }
   // household totals (trees, variety, planting year) spread over the household's lots by area
@@ -803,7 +803,7 @@ async function importGalleryZip(file, r) {
   }
   // counts against the region
   const rows = [];
-  const nHo = new Set(r.lots.map(l => hoKey(l.chu))).size, nFarm = r.farmers.length;
+  const nHo = new Set(r.lots.map(l => hoId(r, l))).size, nFarm = r.farmers.length;
   if (hhFolders.size) rows.push([hhFolders.size === nFarm ? "ok" : "warn", `Số hộ: thư viện ảnh có ${hhFolders.size} thư mục nông hộ, vùng trồng trong công cụ có ${nFarm} hộ.`]);
   if (lotFolders.size) rows.push([lotFolders.size === r.lots.length ? "ok" : "warn", `Số lô: thư viện ảnh có ${lotFolders.size} thư mục lô, vùng trồng trong công cụ có ${r.lots.length} lô.`]);
   if (noLot.size) rows.push(["err", `${noLot.size} thư mục lô không khớp lô nào (tên chủ hộ + mã lô): ${[...noLot].slice(0, 6).join("; ")}${noLot.size > 6 ? "…" : ""}`]);
@@ -867,7 +867,12 @@ const REGION_FIELDS = [
 const FARMER_REQ = [["gioiTinh", "giới tính"], ["ngaySinh", "ngày sinh"], ["cccd", "số CCCD"], ["ngayCap", "ngày cấp CCCD"], ["noiCap", "nơi cấp CCCD"], ["danToc", "dân tộc"], ["diaChi", "địa chỉ"]];
 const farmerMissing = (f, k) => k === "gioiTinh" ? !["Nam", "Nữ"].includes(f.gioiTinh) : !String(f[k] || "").trim();
 const gpsOk = s => /^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(String(s || ""));
-function lotOwner(r, l) { return r.farmers.find(f => f.sdt && f.sdt === l.sdt) || r.farmers.find(f => hoKey(f.ten) === hoKey(l.chu)) || r.farmers.find(f => norm(f.ten) === norm(l.chu)); }
+// A household is identified by CCCD, then phone number; the name is only the last resort (two people can share a name).
+const sdtKey = s => String(s ?? "").replace(/\D/g, "").replace(/^84/, "0");
+function lotOwner(r, l) { const F = r.farmers || [], sd = sdtKey(l.sdt);
+  return (l.cccd && F.find(f => f.cccd && f.cccd === l.cccd)) || (sd && (F.find(f => sdtKey(f.sdt) === sd && hoKey(f.ten) === hoKey(l.chu)) || F.find(f => sdtKey(f.sdt) === sd))) || F.find(f => hoKey(f.ten) === hoKey(l.chu)) || F.find(f => norm(f.ten) === norm(l.chu)); }
+function hoId(r, l) { const f = r && lotOwner(r, l), c = (f && f.cccd) || l.cccd, sd = sdtKey((f && f.sdt) || l.sdt); return c ? "c:" + c : sd ? "s:" + sd : "n:" + hoKey(l.chu); }
+function hoSubs(r, lot) { return r.subs && (r.subs[hoId(r, lot)] || r.subs[hoKey(lot.chu)] || r.subs[norm(lot.chu)]); }
 function regionIssues(r) {
   const out = [];
   for (const [k, lab, req] of REGION_FIELDS) if (req === "miss" && !String(r.info[k] || "").trim()) out.push(["err", `Vùng trồng: thiếu ${lab} (bắt buộc, có in trong hồ sơ).`]);
@@ -1046,7 +1051,7 @@ const vnNum = v => String(Math.round(v * 100) / 100).replace(".", ",");
 // the product a household actually bought replaces the process product (trade name, active ingredient, PHI, concentration)
 function prodFor(r, lot, P, id) {
   const base = P[id]; if (!base) return null;
-  const sb = r.subs && (r.subs[hoKey(lot.chu)] || r.subs[norm(lot.chu)]); const o = sb && sb[id];
+  const sb = hoSubs(r, lot); const o = sb && sb[id];
   if (!o || !String(o.ten || "").trim()) return base;
   const m = { ...base, sub: true };
   for (const k of ["ten", "hoatChat", "phi", "nd", "ndDv", "perTree", "donVi"]) if (o[k] !== "" && o[k] != null) m[k] = o[k];
@@ -1082,7 +1087,7 @@ function buildPlan(r, cfg, year, span) {
   const edits = S.edits[`${r.id}__${year}`] || {};
   const lotEd = edits["#lots"] || {};
   const lots = planLots(r);
-  const owners = [...new Set(lots.map(l => hoKey(l.chu)))];
+  const owners = [...new Set(lots.map(l => hoId(r, l)))];
   const events = [];
   const lech = Math.max(0, Math.round(num(cfg.lechNgay)));
   const canBo = String(cfg.canBo || "").trim();
@@ -1094,7 +1099,7 @@ function buildPlan(r, cfg, year, span) {
     const SM = Object.fromEntries(lot.Ls.map(s => [s.id, s]));
     const lEnd = lot.Ls[lot.Ls.length - 1].end; sEnd = Math.max(sEnd, lEnd); lot.end = lEnd;
     lot.age = ageOf(lot, sStart); lot.f = ageFactor(lot.age);
-    const shift = own ? 0 : lech ? owners.indexOf(hoKey(lot.chu)) % (lech + 1) : 0;
+    const shift = own ? 0 : lech ? owners.indexOf(hoId(r, lot)) % (lech + 1) : 0;
     const add = e => { const ev = { lot: lot.k, L: lot, person: lot.chu, ...e }; ev.d0 = ev.d; events.push(ev); return ev; };
     for (const t of cfg.tasks) {
       const s = SM[t.stage]; if (!s) continue;
@@ -1465,7 +1470,7 @@ function buildDocs(r, cfg, plan, from, to) {
   const ev = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd && !pendSkip(e));
   const lots = plan.lots;
   const area = Math.round(lots.reduce((a, l) => a + num(l.dienTich), 0) * 100) / 100;
-  const nHo = new Set(lots.map(l => hoKey(l.chu))).size;
+  const nHo = new Set(lots.map(l => hoId(r, l))).size;
   const crop = `${r.info.cayTrong || "Sầu riêng"} ${r.info.giong || ""} / ${CROP_CN[norm(r.info.cayTrong || "Sầu riêng")] || ""} ${r.info.giong || ""}`.replace(/\s+/g, " ").trim();
   const ctx = {
     org: r.info.donVi || r.info.ten || "Vùng trồng", vung: r.info.ten || "", header: r.info.ten || "", year: plan.year, from: Math.max(from, plan.sStart), to: Math.min(to, plan.sEnd),
@@ -1787,7 +1792,7 @@ const taskEn = t => t.en || (TASK_EN.find(([re]) => re.test(norm(t.vn))) || [, "
 function qAuto(r, cfg, plan, from, to) {
   const lots = plan.lots, A = {};
   const area = Math.round(lots.reduce((a, l) => a + num(l.dienTich), 0) * 100) / 100, trees = lots.reduce((a, l) => a + num(l.soCay), 0);
-  const nHo = new Set(lots.map(l => hoKey(l.chu))).size;
+  const nHo = new Set(lots.map(l => hoId(r, l))).size;
   const ev = plan.active.filter(e => e.d >= from && e.d <= to);
   const same = v => [v, v, v];
   A.maDK = r.info.ma || "";
@@ -2100,7 +2105,7 @@ function buildQ(r, cfg, plan, from, to) {
     const n = i + 1; ch.push(ap(n, G));
     if (G[0] === "sat") {
       for (const [lab, val] of [["种植场名称 / Tên vùng trồng", V("ten")[0]], ["代表人 / Người đại diện", r.info.daiDien || ""], ["地址 / Địa chỉ", V("diaChi")[0]],
-        ["总面积 / Tổng diện tích", V("tongDT")[0]], ["参与农户数 / Tổng số hộ tham gia", String(new Set(plan.lots.map(l => hoKey(l.chu))).size)], ["采收与出口时间 / Thời gian thu hoạch, xuất khẩu", V("thoiGian")[0]]])
+        ["总面积 / Tổng diện tích", V("tongDT")[0]], ["参与农户数 / Tổng số hộ tham gia", String(new Set(plan.lots.map(l => hoId(r, l))).size)], ["采收与出口时间 / Thời gian thu hoạch, xuất khẩu", V("thoiGian")[0]]])
         ch.push(new D.Paragraph({ spacing: { after: 20 }, children: [run(lab + ": ", { b: true, s: 20 }), run(val || "……………", { s: 20 })] }));
       ch.push(tbl([["序号", "STT"], ["农户", "Chủ hộ"], ["面积（公顷）", "Diện tích (ha)"], ["株数", "Số cây"], ["GPS坐标", "Tọa độ GPS"]],
         plan.lots.map((l, j) => [String(j + 1), l.chu, vnNum(num(l.dienTich)), String(l.soCay || "–"), l.toaDo || "–"]), [1.2, 5.8, 2.6, 2.2, 5.8], 8.5, [0, 2, 3]), para("", { after: 4 }));
@@ -2261,7 +2266,7 @@ function renderVung() {
     { k: "ma", t: "Mã lô", w: 100 }, { k: "chu", t: "Chủ lô (họ tên)", w: 150, type: "select", opts: () => [["", "—"], ...r.farmers.map(f => [f.ten, f.ten])] }, { k: "sdt", t: "SĐT chủ lô", w: 105 },
     { k: "dienTich", t: "Diện tích (ha)", type: "num", w: 80 }, { k: "soCay", t: "Số cây", type: "num", w: 70 }, { k: "giong", t: "Giống", w: 70 }, { k: "namTrong", t: "Năm trồng", w: 70 },
     { k: "toaDo", t: "Tọa độ GPS (vĩ độ,kinh độ)", w: 210 }, { k: "slDk", t: "SL dự kiến (tấn)", type: "num", w: 80 }], r.lots,
-    { onChange: (row, k) => { if (row && k === "chu") { const f = r.farmers.find(f => f.ten === row.chu); if (f) row.sdt = f.sdt; } save(); }, missing: (l, k) => (k === "soCay" && !(l.soCay > 0)) || (k === "dienTich" && !(l.dienTich > 0)) || (k === "toaDo" && !gpsOk(l.toaDo)) || (k === "chu" && !lotOwner(r, l)) || (k === "ma" && !String(l.ma || "").trim()) || (["slDk", "giong", "namTrong"].includes(k) && !l[k] ? "opt" : false) || (["soCay", "dienTich"].includes(k) && l.soCay > 0 && l.dienTich > 0 && (l.soCay / l.dienTich > 300 || l.soCay / l.dienTich < 60) ? "opt" : false) || (k === "slDk" && l.dienTich > 0 && l.slDk / l.dienTich > 35 ? "opt" : false),
+    { onChange: (row, k) => { if (row && k === "chu") { const f = r.farmers.find(f => f.ten === row.chu); if (f) { row.sdt = f.sdt; row.cccd = f.cccd || ""; } } save(); }, missing: (l, k) => (k === "soCay" && !(l.soCay > 0)) || (k === "dienTich" && !(l.dienTich > 0)) || (k === "toaDo" && !gpsOk(l.toaDo)) || (k === "chu" && !lotOwner(r, l)) || (k === "ma" && !String(l.ma || "").trim()) || (["slDk", "giong", "namTrong"].includes(k) && !l[k] ? "opt" : false) || (["soCay", "dienTich"].includes(k) && l.soCay > 0 && l.dienTich > 0 && (l.soCay / l.dienTich > 300 || l.soCay / l.dienTich < 60) ? "opt" : false) || (k === "slDk" && l.dienTich > 0 && l.slDk / l.dienTich > 35 ? "opt" : false),
       newRow: () => ({ id: uid(), ma: "", chu: "", sdt: "", dienTich: 0, soCay: 0, giong: r.info.giong || "", toaDo: "" }) })));
 }
 function downloadTemplate() {
@@ -2584,7 +2589,7 @@ function buildFarmbase(r, cfg, plan, from, to, base, mode) {
   const rep = { skipMon: 0, skipFuture: 0, skipDup: 0, newRows: 0, prodNew: new Map(), lotMiss: new Set(), farmerMiss: new Set(), stages: new Set(), end, start };
   const bLots = base ? base.lots : [];
   const byLot = new Map(bLots.map(l => [norm(l.ma), l]));
-  const byName = new Map(bLots.filter(l => l.ten).map(l => [norm(l.ten), l])), byHo = new Map(bLots.filter(l => l.ten).map(l => [hoKey(l.ten), l]));
+  const byName = new Map(bLots.filter(l => l.ten).map(l => [norm(l.ten), l])), byHo = new Map(bLots.filter(l => l.ten).map(l => [hoKey(l.ten), l])), bySdt = new Map(bLots.filter(l => sdtKey(l.sdt)).map(l => [sdtKey(l.sdt), l]));
   const bProd = new Map((base ? base.prods : []).map(p => [norm(p[1]), p]));
   const bProdK = new Map((base ? base.prods : []).map(p => [fbProdKey(p[1]), p]));
   // catalog match: exact name, then name without spaces/punctuation ("Movento 150 OD" = "Movento 150OD"), then the first product of a tank mix
@@ -2593,7 +2598,8 @@ function buildFarmbase(r, cfg, plan, from, to, base, mode) {
   const fs0 = base ? fromDMY(base.C["Bắt đầu mùa vụ"]) : null, fs1 = base ? fromDMY(base.C["Kết thúc mùa vụ"]) : null;
   const who = lot => {
     const own = lotOwner(r, lot) || {};
-    const b = byLot.get(norm(lot.ma)) || byHo.get(hoKey(lot.chu)) || byHo.get(hoKey(own.ten)) || byName.get(norm(lot.chu)) || byName.get(norm(own.ten));
+    const sd = sdtKey(own.sdt || lot.sdt), bl = bLots.filter(l => norm(l.ma) === norm(lot.ma));
+    const b = (sd && (bl.find(l => sdtKey(l.sdt) === sd) || bySdt.get(sd))) || (bl.length === 1 ? bl[0] : null) || bl.find(l => hoKey(l.ten) === hoKey(lot.chu)) || bl[0] || byHo.get(hoKey(lot.chu)) || byHo.get(hoKey(own.ten)) || byName.get(norm(lot.chu)) || byName.get(norm(own.ten));
     if (base && !byLot.get(norm(lot.ma))) rep.lotMiss.add(lot.ma);
     if (base && !b) rep.farmerMiss.add(lot.chu);
     return { ten: b ? b.ten : (lot.chu || own.ten || ""), sdt: String((b && b.sdt) || lot.sdt || own.sdt || "").replace(/\D/g, "").replace(/^84/, "0"), lo: !base || byLot.get(norm(lot.ma)) ? lot.ma : "" };
@@ -2886,14 +2892,14 @@ function renderXuat() {
     h("div", { class: "tw" }, h("table", { class: "t" }, h("thead", {}, h("tr", {}, ["Mã lô", "Chủ lô", "Số cây", "Tuổi cây (hệ số)", "Ngày hoa nở", "Ngày thu hoạch", "Lịch của lô"].map(t => h("th", {}, t)))), calTb))));
 
   // ---- products each household actually bought
-  const owners = [...new Map(plan.lots.map(l => [hoKey(l.chu), l.chu])).entries()];
+  const owners = [...new Map(plan.lots.map(l => [hoId(r, l), l])).entries()].map(([k, l], i, a) => [k, a.filter(([, x]) => hoKey(x.chu) === hoKey(l.chu)).length > 1 ? `${l.chu} (${l.sdt || (lotOwner(r, l) || {}).cccd || "?"})` : l.chu, l]);
   if (!owners.find(([k]) => k === X.ho)) X.ho = owners[0]?.[0] || "";
   const hoSel = h("select", {}, owners.map(([k, n]) => h("option", { value: k }, n))); hoSel.value = X.ho;
   hoSel.addEventListener("change", () => { X.ho = hoSel.value; drawSubs(); });
   const usedIds = new Set([...cfg.tasks.map(t => t.prod), ...cfg.pests.map(p => p.prod), ...cfg.occ.map(o => o.prod)].filter(Boolean));
   const subsBox = h("div");
   function drawSubs() {
-    r.subs = r.subs || {}; { const nk = norm(X.ho); if (!r.subs[X.ho] && r.subs[nk] && plan.lots.filter(l => norm(l.chu) === nk).every(l => hoKey(l.chu) === X.ho)) { r.subs[X.ho] = r.subs[nk]; delete r.subs[nk]; } } const mine = () => (r.subs[X.ho] = r.subs[X.ho] || {});
+    r.subs = r.subs || {}; { const ol = (owners.find(([k]) => k === X.ho) || [])[2]; if (ol && !r.subs[X.ho]) for (const nk of [hoKey(ol.chu), norm(ol.chu)]) if (r.subs[nk]) { r.subs[X.ho] = JSON.parse(JSON.stringify(r.subs[nk])); if (owners.filter(([, , x]) => hoKey(x.chu) === hoKey(ol.chu)).length === 1) delete r.subs[nk]; break; } } const mine = () => (r.subs[X.ho] = r.subs[X.ho] || {});
     const rows = cfg.products.filter(p => usedIds.has(p.id)).map(p => {
       const o = (r.subs[X.ho] || {})[p.id] || {};
       const inp = (k, ph, w, type = "text") => { const i = h("input", { type, value: o[k] ?? "", placeholder: ph ?? "" }); i.style.minWidth = w + "px";
