@@ -909,6 +909,11 @@ function regionIssues(r) {
 
 /* ============================================================ plan builder (the root log) */
 function stagesOf(cfg, year, span) {
+  if (span && span.harvest != null) {
+    // harvest date and season end both typed: stages are laid so the harvest falls on that date, then the last stage runs to the typed season end
+    const st = stagesSpan(cfg, span.start, Math.max(span.harvest + harvestTail(cfg), span.start + 30)), last = st[st.length - 1];
+    last.end = Math.max(span.end, span.harvest, last.start); return st;
+  }
   if (span) return stagesSpan(cfg, span.start, span.end);
   let d = seasonStartDn(cfg, year); const out = [];
   for (const s of cfg.stages) { const days = Math.max(1, Math.round(num(s.days))); out.push({ ...s, start: d, end: d + days - 1 }); d += days; }
@@ -1104,7 +1109,7 @@ function buildPlan(r, cfg, year, span) {
     for (const t of cfg.tasks) {
       const s = SM[t.stage]; if (!s) continue;
       let d = s.start + Math.round(num(t.offset)), n = 0; const rep = Math.round(num(t.repeat));
-      if (t.kind === "thu" && s === lot.Ls[lot.Ls.length - 1]) d = s.end - (Math.max(1, Math.round(num(s.days))) - 1 - Math.round(num(t.offset)));
+      if (t.kind === "thu" && s === lot.Ls[lot.Ls.length - 1]) d = !own && span && span.harvest != null ? Math.max(s.start, Math.min(span.harvest, s.end)) : s.end - (Math.max(1, Math.round(num(s.days))) - 1 - Math.round(num(t.offset)));
       // chăm sóc, bón phân lệch thêm 0–3 ngày theo từng lô để các lô không trùng lịch hoàn toàn (phun và thu hoạch giữ theo quy trình)
       const jit = (lech || own) && ["cham", "bon"].includes(t.kind) ? Math.floor(hash01(`${lot.k}|${t.id}`) * 4) : 0;
       while (d <= s.end) { add({ key: `${lot.k}|t|${t.id}|${n}`, kind: "task", task: t, d: d + shift + jit }); n++; if (!(rep > 0)) break; d += rep; }
@@ -2677,25 +2682,31 @@ function renderXuat() {
   const xaKey = slug(r.info.xa || "chua_ro_xa");
   if (!S.communes[xaKey]) { S.communes[xaKey] = newCommuneConfig(r.info.xa || "Chưa rõ xã/phường", r.info); persist("communes", xaKey); }
   const cfg = migrateCfg(S.communes[xaKey]);
-  if (X.year == null || X._rid !== X.rid) { X.year = currentSeasonYear(cfg); X._rid = X.rid; X.from = null; X.to = null; X.lot = ""; X.endD = null; X.prevEnd = null; }
+  if (X.year == null || X._rid !== X.rid) { X.year = currentSeasonYear(cfg); X._rid = X.rid; X.from = null; X.to = null; X.lot = ""; X.endD = null; X.prevEnd = null; X.endS = null; }
   if (!X.mode) X.mode = "vu";
   const tail = harvestTail(cfg);
-  if (X.mode === "kt" && X.endD == null) { const pl = buildPlan(r, cfg, X.year); X.endD = pl.stages[pl.stages.length - 1].end - tail; }
+  if (X.mode !== "vu" && X.endD == null) { const pl = buildPlan(r, cfg, X.year); X.endD = pl.stages[pl.stages.length - 1].end - tail; }
   // X.endD, X.prevEnd = ngày thu hoạch (vụ này, vụ trước); vụ kết thúc sau thu hoạch "tail" ngày (sơ chế, kiểm tra sau thu hoạch)
-  const SP = () => X.mode === "kt" ? { start: X.prevEnd != null && X.prevEnd < X.endD - 120 ? X.prevEnd + tail + 1 : X.endD + tail - 364, end: X.endD + tail } : null;
-  const YR = () => X.mode === "kt" ? yearOf(SP().start) : X.year;
+  if (X.mode === "kv" && (X.endS == null || X.endS < X.endD)) X.endS = X.endD + tail;
+  const SP = () => X.mode === "kv" ? { start: X.endS - 364, end: X.endS, harvest: X.endD } : X.mode === "kt" ? { start: X.prevEnd != null && X.prevEnd < X.endD - 120 ? X.prevEnd + tail + 1 : X.endD + tail - 364, end: X.endD + tail } : null;
+  const YR = () => X.mode !== "vu" ? yearOf(SP().start) : X.year;
   const mk = () => buildPlan(r, cfg, YR(), SP());
   let plan = mk();
   if (X.from == null) X.from = plan.sStart;
   if (X.to == null) X.to = Math.min(todayDn(), plan.sEnd);
   const reset = () => { X.from = X.to = null; renderXuat(); };
-  const modeSel = h("select", {}, [["vu", "Theo ngày bắt đầu vụ của xã/phường"], ["kt", "Nhập ngày thu hoạch, tự tính ngược"]].map(([v, t]) => h("option", { value: v }, t)));
-  modeSel.value = X.mode; modeSel.addEventListener("change", () => { X.mode = modeSel.value; X.endD = null; X.prevEnd = null; reset(); });
+  const modeSel = h("select", {}, [["vu", "Theo ngày bắt đầu vụ của xã/phường"], ["kt", "Nhập ngày thu hoạch, tự tính ngược"], ["kv", "Nhập ngày thu hoạch và ngày kết thúc vụ, tính ngược từ hôm nay về đầu vụ"]].map(([v, t]) => h("option", { value: v }, t)));
+  modeSel.value = X.mode; modeSel.addEventListener("change", () => { X.mode = modeSel.value; X.endD = null; X.prevEnd = null; X.endS = null; reset(); });
   const seasonCtl = [];
   if (X.mode === "vu") {
     const yrSel = h("select", {}, [...new Set([-2, -1, 0, 1].map(k => currentSeasonYear(cfg) + k).concat(X.year))].sort().map(y => { return h("option", { value: y }, `Vụ ${y} – ${y + 1}`); }));
     yrSel.value = X.year; yrSel.addEventListener("change", () => { X.year = +yrSel.value; reset(); });
     seasonCtl.push(h("label", { class: "f" }, "Mùa vụ", yrSel));
+  } else if (X.mode === "kv") {
+    const hvI = dIn(X.endD), esI = dIn(X.endS);
+    hvI.addEventListener("change", () => { const v = parseD(hvI.value); if (v != null) { if (X.endS < v || X.endS - v > 200) X.endS = null; X.endD = v; reset(); } });
+    esI.addEventListener("change", () => { const v = parseD(esI.value); if (v == null) return; if (v < X.endD) { toast("Ngày kết thúc vụ phải từ ngày thu hoạch trở đi."); esI.value = dmy(X.endS); return; } X.endS = v; reset(); });
+    seasonCtl.push(h("label", { class: "f" }, "Ngày thu hoạch", hvI), h("label", { class: "f" }, "Ngày kết thúc vụ", esI));
   } else {
     const endI = dIn(X.endD);
     endI.addEventListener("change", () => { const v = parseD(endI.value); if (v != null) { X.endD = v; X.prevEnd = null; reset(); } });
@@ -2717,7 +2728,9 @@ function renderXuat() {
   toI.addEventListener("change", () => { const v = parseD(toI.value); if (v != null) { X.to = v; follow(v, true); renderXuat(); } });
   const fi = flowerIdx(cfg);
   const tailDays = fi >= 0 ? cfg.stages.slice(fi).reduce((a, s) => a + Math.max(1, Math.round(num(s.days))), 0) : 0;
-  const spanNote = X.mode === "kt" ? [
+  const spanNote = X.mode === "kv" ? [
+    h("p", { class: "muted", style: "margin:8px 0 0" }, `Đầu vụ tính ngược từ ngày kết thúc vụ: ${fmt(plan.sStart)}; thu hoạch ${fmt(X.endD)}; kết thúc vụ ${fmt(plan.stages[plan.stages.length - 1].end)}. Nhật ký canh tác và các nhật ký liên quan được tạo từ đầu vụ đến hôm nay (${fmt(Math.min(todayDn(), plan.sEnd))}); sửa “Từ ngày”, “Đến ngày” nếu cần khoảng khác.`),
+    todayDn() < plan.sStart ? h("div", { class: "msg warn" }, "Hôm nay còn trước ngày đầu vụ nên chưa có nhật ký để tạo. Kiểm tra lại ngày kết thúc vụ.") : null] : X.mode === "kt" ? [
     h("p", { class: "muted", style: "margin:8px 0 0" }, `Đầu vụ tính ngược: ${fmt(plan.sStart)} (ngày sau khi thu hoạch xong vụ trước), cuối vụ ${fmt(plan.stages[plan.stages.length - 1].end)}, dài ${plan.stages[plan.stages.length - 1].end - plan.sStart + 1} ngày. ${fi >= 0 ? `Các giai đoạn từ ra hoa đến thu hoạch giữ đúng ${tailDays} ngày theo quy trình; các giai đoạn trước ra hoa được giãn hoặc co theo tỷ lệ cho vừa.` : "Chưa đánh dấu giai đoạn hoa nở nên mọi giai đoạn được chia theo tỷ lệ."}`),
     (() => { const L = plan.stages[plan.stages.length - 1].end - plan.sStart + 1; return L < 300 || L > 430 ? h("div", { class: "msg warn" }, `Vụ dài ${L} ngày, khác nhiều so với chu kỳ 1 năm của sầu riêng. Kiểm tra lại ngày thu hoạch xong vụ trước.`) : null; })()] : [];
   el.append(h("div", { class: "card" }, h("h2", {}, "Chọn vùng, vụ và khoảng ngày"), h("div", { class: "row" },
