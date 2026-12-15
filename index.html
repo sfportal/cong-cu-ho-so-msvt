@@ -1452,29 +1452,51 @@ function slimPlan(plan, from, to, max) {
   }
   return out;
 }
-// "Thu gọn": every logbook of the lot keeps only the farm-diary rows chosen here (30–40 per lot):
-// pest findings and their treatment, pesticide uses and harvest always; then one row per stage; then fertilizer uses,
-// periodic checks spread evenly over the season and other tasks, round-robin by stage, up to the target
+// "Thu gọn": every logbook of the lot keeps only the farm-diary rows chosen here (30–40 per lot).
+// Always: harvest, pest findings and their treatment. Every stage of every season gets at least one row.
+// The rest of the rows go mostly to pesticide uses, then fertilizer uses, a few other tasks and "nothing found" checks,
+// spread over the stages; watering-only rows are kept to two at most (one per stage).
 const NK_GON = { min: 30, max: 40, target: 35 };
+const nkWater = e => e.kind === "task" && !e.prods.length && /(^|\W)tuoi/.test(norm(e.vn));
 function compactPlan(plan, from, to) {
   const out = { omit: new Set(), over: [], before: 0, after: 0, maxLot: 0, minLot: Infinity, on: true, gon: true };
   const ev = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd && !pendSkip(e));
+  const sk = e => (/^v\d+\|/.exec(e.key) || [""])[0] + e.stage.id; // stage of its own season
   for (const l of plan.lots) {
     // each lot gets its own target between 30 and 40 (fixed per lot, so re-exports give the same rows)
     const T = NK_GON.min + [...String(l.ma || l.k) + (l.chu || "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % (NK_GON.max - NK_GON.min + 1);
-    const L = ev.filter(e => e.lot === l.k); out.before += L.length;
-    const core = e => (e.pests && e.pests.length > 0) || e.nk === "thu" || e.prods.some(x => isPesticide(x.p) || isGrowthReg(x.p));
-    const keep = new Set(L.filter(core));
-    const stages = [...new Set(L.map(e => e.stage.id))];
-    const rest = L.filter(e => !keep.has(e));
-    const fert = rest.filter(e => e.prods.length), mons = rest.filter(e => e.kind === "mon" && e.entered && !e.prods.length), tasks = rest.filter(e => e.kind === "task" && !e.prods.length);
-    // each stage at least once (prefer a fertilizer use, then a task, then a check)
-    for (const s of stages) if (![...keep].some(e => e.stage.id === s)) { const c = [...fert, ...tasks, ...mons].find(e => e.stage.id === s); if (c) keep.add(c); }
-    const add = (list, n) => { const cand = list.filter(e => !keep.has(e)); if (n <= 0 || !cand.length) return; if (cand.length <= n) { cand.forEach(e => keep.add(e)); return; } for (let i = 0; i < n; i++) keep.add(cand[Math.floor((i + 0.5) * cand.length / n)]); };
-    add(fert, T - keep.size);
-    add(mons, Math.min(Math.ceil((T - keep.size) * 0.6), mons.length));
-    add(tasks, T - keep.size);
-    add(mons, T - keep.size);
+    const L = ev.filter(e => e.lot === l.k).sort((a, b) => a.d - b.d); out.before += L.length;
+    const stages = [...new Set(L.map(sk))];
+    const isPest = e => e.pests && e.pests.length > 0, isThu = e => e.nk === "thu", isChem = e => e.prods.some(x => isPesticide(x.p) || isGrowthReg(x.p));
+    const keep = new Set();
+    const nIn = s => { let n = 0; for (const e of keep) if (sk(e) === s) n++; return n; };
+    // take n rows of a list, always from the stage that has the fewest rows so far, the middle one of that stage's candidates; cap = rows of this list allowed per stage
+    const take = (list, n, cap) => {
+      const got = {}; let cand = list.filter(e => !keep.has(e));
+      while (n > 0 && cand.length) {
+        const ok = cap ? cand.filter(e => (got[sk(e)] || 0) < cap) : cand; if (!ok.length) break;
+        const s = [...new Set(ok.map(sk))].sort((x, y) => nIn(x) - nIn(y) || stages.indexOf(x) - stages.indexOf(y))[0];
+        const c = ok.filter(e => sk(e) === s), e = c[Math.floor((c.length - 1) / 2)];
+        keep.add(e); got[s] = (got[s] || 0) + 1; cand = cand.filter(x => x !== e); n--;
+      }
+    };
+    L.filter(isThu).forEach(e => keep.add(e));
+    // pest findings: all of them; when a long period has more than the target allows, those treated with a pesticide first, then spread over the stages
+    const pests = L.filter(e => isPest(e) && !keep.has(e)), room = Math.max(0, T - keep.size - stages.length);
+    if (pests.length <= room) pests.forEach(e => keep.add(e));
+    else { take(pests.filter(e => e.prods.length), room); take(pests, room - [...keep].filter(isPest).length); }
+    const rest = () => L.filter(e => !keep.has(e) && !isPest(e));
+    const chem = () => rest().filter(isChem), fert = () => rest().filter(e => e.prods.length && !isChem(e));
+    const work = () => rest().filter(e => e.kind === "task" && !e.prods.length && !nkWater(e)), water = () => rest().filter(nkWater);
+    const mons = () => rest().filter(e => e.kind === "mon" && e.entered && !e.prods.length);
+    // every stage at least once: a pesticide use, else a fertilizer use, a task, a check
+    for (const s of stages) if (!nIn(s)) { const c = [chem(), fert(), work(), mons(), water()].map(a => a.filter(e => sk(e) === s)).find(a => a.length); if (c) keep.add(c[Math.floor((c.length - 1) / 2)]); }
+    const R = Math.max(0, T - keep.size);
+    const qFert = Math.min(fert().length, Math.round(R * 0.25)), qWork = Math.min(work().length, Math.round(R * 0.1)), qMon = Math.min(mons().length, R >= 6 ? 1 : 0), qWater = Math.min(water().length, R >= 10 ? 2 : R >= 5 ? 1 : 0);
+    take(chem(), R - qFert - qWork - qMon - qWater);
+    take(fert(), qFert); take(work(), qWork); take(mons(), qMon); take(water(), qWater, 1);
+    // rows still free (a category ran short): pesticide, fertilizer, tasks, checks; watering stays capped
+    for (const f of [chem, fert, work, mons]) take(f(), T - keep.size);
     for (const e of L) if (!keep.has(e)) out.omit.add(e);
     if (keep.size > NK_GON.max) out.over.push([l.ma, keep.size]);
     out.after += keep.size; out.maxLot = Math.max(out.maxLot, keep.size); out.minLot = Math.min(out.minLot, keep.size);
@@ -2714,7 +2736,9 @@ function renderXuat() {
   if (X.to == null) X.to = Math.min(todayDn(), plan.sEnd);
   const reset = () => { X.from = X.to = null; renderXuat(); };
   const modeSel = h("select", {}, [["vu", "Theo ngày bắt đầu vụ của xã/phường"], ["kt", "Nhập ngày thu hoạch, tự tính ngược"], ["kv", "Nhập ngày thu hoạch và ngày kết thúc vụ, tính ngược từ hôm nay về đầu vụ"]].map(([v, t]) => h("option", { value: v }, t)));
-  modeSel.value = X.mode; modeSel.addEventListener("change", () => { X.mode = modeSel.value; X.endD = null; X.prevEnd = null; X.endS = null; reset(); });
+  modeSel.value = X.mode; modeSel.addEventListener("change", () => { X.mode = modeSel.value; X.endD = null; X.prevEnd = null; X.endS = null;
+    if (X.mode === "kv" && nkModeOf(r) !== "gon") { r.nkMode = "gon"; persist("regions", r.id); toast("Đã chọn Kiểu hồ sơ “Thu gọn” (30–40 dòng mỗi lô). Đổi lại ở mục Kiểu hồ sơ nếu cần bản đầy đủ."); }
+    reset(); });
   const seasonCtl = [];
   if (X.mode === "vu") {
     const yrSel = h("select", {}, [...new Set([-2, -1, 0, 1].map(k => currentSeasonYear(cfg) + k).concat(X.year))].sort().map(y => { return h("option", { value: y }, `Vụ ${y} – ${y + 1}`); }));
@@ -2843,7 +2867,7 @@ function renderXuat() {
       const lpl = SLx.after && plan.lots.length ? Math.round(SLx.after / plan.lots.length) : 0;
       return h("div", { style: "margin-top:10px;padding:10px 12px;border:1px solid var(--line, #dde3dc);border-radius:8px" },
         h("div", { class: "row" }, h("label", { class: "f" }, "Kiểu hồ sơ", sel), mode === "so" ? h("label", { class: "f" }, "Số dòng tối đa mỗi lô", inp) : null),
-        mode === "gon" ? h("p", { class: "muted", style: "margin:6px 0 0" }, `Thu gọn lấy nhật ký canh tác làm chuẩn: mỗi lô khoảng ${NK_GON.min}–${NK_GON.max} dòng. Luôn giữ mọi lần phát hiện, xử lý sâu bệnh, dùng thuốc BVTV và thu hoạch; mỗi giai đoạn ít nhất một dòng; phần còn lại là bón phân, các lần kiểm tra định kỳ rải đều trong vụ và công việc chăm sóc chính. Nhật ký sâu bệnh, phân thuốc, ISPM 6 và ra vào chỉ ghi đúng các dòng đó, nên cả bộ khớp nhau.`)
+        mode === "gon" ? h("p", { class: "muted", style: "margin:6px 0 0" }, `Thu gọn lấy nhật ký canh tác làm chuẩn: mỗi lô khoảng ${NK_GON.min}–${NK_GON.max} dòng. Luôn giữ thu hoạch và các lần phát hiện, xử lý sâu bệnh; mỗi giai đoạn của từng vụ ít nhất một dòng; phần còn lại ưu tiên dùng thuốc BVTV rồi đến bón phân, rải đều qua các giai đoạn, thêm vài công việc chăm sóc chính và lần kiểm tra không phát hiện; việc tưới nước chỉ ghi tối đa 2 dòng. Nhật ký sâu bệnh, phân thuốc, ISPM 6 và ra vào chỉ ghi đúng các dòng đó, nên cả bộ khớp nhau.`)
           : mode === "so" ? h("p", { class: "muted", style: "margin:6px 0 0" }, `Chỉ bớt dòng ở nhật ký canh tác: luôn giữ mọi lần dùng phân bón, thuốc BVTV, phát hiện sâu bệnh và thu hoạch; mỗi giai đoạn có ít nhất một dòng (vụ này có ${nSt} giai đoạn). Các nhật ký khác ghi đủ.`)
           : h("p", { class: "muted", style: "margin:6px 0 0" }, "Ghi mọi công việc, mọi lần kiểm tra định kỳ trong khoảng ngày đã chọn."),
         SLx.on && SLx.before ? h("div", { class: "msg " + (SLx.over.length ? "warn" : "ok") }, `Nhật ký canh tác: ${SLx.after} dòng (bớt ${SLx.omit.size} trên ${SLx.before}), trung bình ${lpl} dòng/lô, ${SLx.gon ? `từ ${SLx.minLot} đến ${SLx.maxLot} dòng mỗi lô.` : `lô nhiều nhất ${SLx.maxLot} dòng.`}` + (SLx.over.length ? ` ${SLx.over.length} lô vượt ${SLx.gon ? NK_GON.max : r.maxNk} dòng vì số lần phát hiện sâu bệnh, dùng thuốc, thu hoạch bắt buộc phải ghi (VD ${SLx.over.slice(0, 3).map(x => `${x[0]}: ${x[1]}`).join(", ")}).` : "") + (SLx.gon && SLx.minLot < NK_GON.min && SLx.before > NK_GON.min * plan.lots.length ? "" : "")) : null,
