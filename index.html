@@ -1083,7 +1083,25 @@ function useOf(cfg, p, lot, fixed) {
   return { dose, amt, water };
 }
 const prodGroup = p => isPesticide(p) ? "thuoc" : p.loai === "phanla" ? "la" : ["phan", "huuco"].includes(p.loai) ? "phan" : null;
+// span.cont = after the typed season ends, keep writing the next season(s) from the first stage up to that day (same yearly cycle).
+// Events of the following seasons carry a key prefix ("v2|", "v3|") so their edits sit beside the first season's in the same record.
 function buildPlan(r, cfg, year, span) {
+  const A = buildPlan1(r, cfg, year, span, "");
+  if (!span || span.cont == null) return A;
+  A.allLots = [...A.lots]; let end = A.stages[A.stages.length - 1].end, hv = span.harvest;
+  for (let i = 2; i <= 4 && end < span.cont; i++) {
+    hv = hv != null ? hv + 365 : null;
+    const B = buildPlan1(r, cfg, year, { start: end + 1, end: end + 365, harvest: hv }, `v${i}|`);
+    end = B.stages[B.stages.length - 1].end;
+    A.events.push(...B.events); A.allLots.push(...B.lots); A.sEnd = Math.max(A.sEnd, B.sEnd); A.yearTo = yearOf(end);
+    A.next = [...(A.next || []), B.stages];
+  }
+  const lotIdx = Object.fromEntries(A.lots.map((l, i) => [l.k, i])), order = { task: 0, pest: 1, mon: 2 };
+  A.events.sort((a, b) => lotIdx[a.lot] - lotIdx[b.lot] || a.d - b.d || order[a.kind] - order[b.kind]);
+  A.active = A.events.filter(e => !e.deleted && !e.into);
+  return A;
+}
+function buildPlan1(r, cfg, year, span, kp) {
   migrateCfg(cfg);
   const stages = stagesOf(cfg, year, span);
   const sStart = stages[0].start; let sEnd = stages[stages.length - 1].end;
@@ -1099,7 +1117,7 @@ function buildPlan(r, cfg, year, span) {
   const me = Math.max(1, Math.round(num(cfg.monitor.every)) || 14);
   const kS = Math.max(1, Math.round(se(cfg) / me));
   lots.forEach(lot => {
-    const own = lotStages(cfg, stages, lotEd[lot.k]);
+    const own = kp ? null : lotStages(cfg, stages, lotEd[lot.k]);
     lot.Ls = own || stages; lot.own = !!own;
     const SM = Object.fromEntries(lot.Ls.map(s => [s.id, s]));
     const lEnd = lot.Ls[lot.Ls.length - 1].end; sEnd = Math.max(sEnd, lEnd); lot.end = lEnd;
@@ -1112,15 +1130,15 @@ function buildPlan(r, cfg, year, span) {
       if (t.kind === "thu" && s === lot.Ls[lot.Ls.length - 1]) d = !own && span && span.harvest != null ? Math.max(s.start, Math.min(span.harvest, s.end)) : s.end - (Math.max(1, Math.round(num(s.days))) - 1 - Math.round(num(t.offset)));
       // chăm sóc, bón phân lệch thêm 0–3 ngày theo từng lô để các lô không trùng lịch hoàn toàn (phun và thu hoạch giữ theo quy trình)
       const jit = (lech || own) && ["cham", "bon"].includes(t.kind) ? Math.floor(hash01(`${lot.k}|${t.id}`) * 4) : 0;
-      while (d <= s.end) { add({ key: `${lot.k}|t|${t.id}|${n}`, kind: "task", task: t, d: d + shift + jit }); n++; if (!(rep > 0)) break; d += rep; }
+      while (d <= s.end) { add({ key: `${kp}${lot.k}|t|${t.id}|${n}`, kind: "task", task: t, d: d + shift + jit }); n++; if (!(rep > 0)) break; d += rep; }
     }
     for (let d = sStart + Math.round(num(cfg.monitor.start)) + shift, n = 0; d <= lEnd; d += me, n++)
-      add({ key: `${lot.k}|m|${n}`, kind: "mon", d, person: canBo || lot.chu, sched: n % kS === 0, fly: 0, occs: [] });
+      add({ key: `${kp}${lot.k}|m|${n}`, kind: "mon", d, person: canBo || lot.chu, sched: n % kS === 0, fly: 0, occs: [] });
     for (const o of cfg.occ) {
       const s = SM[o.stage], pest = V[o.pest]; if (!s || !pest || pest.trap) continue;
       if (!lotsOf(o, r).includes(lot.ma)) continue;
       const oj = lech || own ? Math.floor(hash01(`${lot.k}|o|${o.id}`) * 7) - 3 : 0;
-      add({ key: `${lot.k}|o|${o.id}`, kind: "pest", occ: o, pest, d: s.start + Math.round(num(o.offset)) + shift + oj });
+      add({ key: `${kp}${lot.k}|o|${o.id}`, kind: "pest", occ: o, pest, d: s.start + Math.round(num(o.offset)) + shift + oj });
     }
   });
   for (const e of events) {
@@ -1357,7 +1375,7 @@ function cover(ctx, vn, cn, purpose) {
   out.push(para("-----oOo-----", { al: "c", after: 24 }));
   out.push(para(cn, { s: 20, b: true, al: "c", after: 4 }));
   out.push(para(vn, { s: 18, b: true, al: "c", c: GREEN, after: 6 }));
-  out.push(para(`Vụ canh tác / 种植季: ${ctx.year} – ${ctx.year + 1}`, { s: 13, b: true, al: "c", after: 2 }));
+  out.push(para(`Vụ canh tác / 种植季: ${ctx.year} – ${ctx.yearTo || ctx.year + 1}`, { s: 13, b: true, al: "c", after: 2 }));
   out.push(para(`Thời gian ghi chép / 记录期间: ${fmt(ctx.from)} – ${fmt(ctx.to)}`, { s: 12, i: true, al: "c", after: 24 }));
   out.push(labelLine("Tên đơn vị / 单位名称", ctx.org));
   out.push(labelLine("Vùng trồng / 种植区", ctx.vung));
@@ -1478,7 +1496,7 @@ function buildDocs(r, cfg, plan, from, to) {
   const nHo = new Set(lots.map(l => hoId(r, l))).size;
   const crop = `${r.info.cayTrong || "Sầu riêng"} ${r.info.giong || ""} / ${CROP_CN[norm(r.info.cayTrong || "Sầu riêng")] || ""} ${r.info.giong || ""}`.replace(/\s+/g, " ").trim();
   const ctx = {
-    org: r.info.donVi || r.info.ten || "Vùng trồng", vung: r.info.ten || "", header: r.info.ten || "", year: plan.year, from: Math.max(from, plan.sStart), to: Math.min(to, plan.sEnd),
+    org: r.info.donVi || r.info.ten || "Vùng trồng", vung: r.info.ten || "", header: r.info.ten || "", year: plan.year, yearTo: plan.yearTo, from: Math.max(from, plan.sStart), to: Math.min(to, plan.sEnd),
     addr: joinAddr(r.info.diaChi, r.info.xa, r.info.tinh), ma: r.info.ma || "………………… (đang đăng ký / 申请中)",
     area: String(area).replace(".", ","), nHo, nLo: lots.length, crop, rep: r.info.daiDien || "…………………", std: r.info.tieuChuan,
     tinhShort: (r.info.tinh || "").replace(/^Tỉnh\s+|^Thành phố\s+/i, "") || "………",
@@ -2688,7 +2706,7 @@ function renderXuat() {
   if (X.mode !== "vu" && X.endD == null) { const pl = buildPlan(r, cfg, X.year); X.endD = pl.stages[pl.stages.length - 1].end - tail; }
   // X.endD, X.prevEnd = ngày thu hoạch (vụ này, vụ trước); vụ kết thúc sau thu hoạch "tail" ngày (sơ chế, kiểm tra sau thu hoạch)
   if (X.mode === "kv" && (X.endS == null || X.endS < X.endD)) X.endS = X.endD + tail;
-  const SP = () => X.mode === "kv" ? { start: X.endS - 364, end: X.endS, harvest: X.endD } : X.mode === "kt" ? { start: X.prevEnd != null && X.prevEnd < X.endD - 120 ? X.prevEnd + tail + 1 : X.endD + tail - 364, end: X.endD + tail } : null;
+  const SP = () => X.mode === "kv" ? { start: X.endS - 364, end: X.endS, harvest: X.endD, cont: todayDn() } : X.mode === "kt" ? { start: X.prevEnd != null && X.prevEnd < X.endD - 120 ? X.prevEnd + tail + 1 : X.endD + tail - 364, end: X.endD + tail } : null;
   const YR = () => X.mode !== "vu" ? yearOf(SP().start) : X.year;
   const mk = () => buildPlan(r, cfg, YR(), SP());
   let plan = mk();
@@ -2729,7 +2747,7 @@ function renderXuat() {
   const fi = flowerIdx(cfg);
   const tailDays = fi >= 0 ? cfg.stages.slice(fi).reduce((a, s) => a + Math.max(1, Math.round(num(s.days))), 0) : 0;
   const spanNote = X.mode === "kv" ? [
-    h("p", { class: "muted", style: "margin:8px 0 0" }, `Đầu vụ tính ngược từ ngày kết thúc vụ: ${fmt(plan.sStart)}; thu hoạch ${fmt(X.endD)}; kết thúc vụ ${fmt(plan.stages[plan.stages.length - 1].end)}. Nhật ký canh tác và các nhật ký liên quan được tạo từ đầu vụ đến hôm nay (${fmt(Math.min(todayDn(), plan.sEnd))}); sửa “Từ ngày”, “Đến ngày” nếu cần khoảng khác.`),
+    h("p", { class: "muted", style: "margin:8px 0 0" }, `Đầu vụ tính ngược từ ngày kết thúc vụ: ${fmt(plan.sStart)}; thu hoạch ${fmt(X.endD)}; kết thúc vụ ${fmt(plan.stages[plan.stages.length - 1].end)}. ${plan.next ? `Sau ngày kết thúc vụ, nhật ký ghi tiếp vụ mới từ giai đoạn đầu (${fmt(plan.next[0][0].start)}) đến hôm nay. ` : ""}Nhật ký canh tác và các nhật ký liên quan được tạo từ đầu vụ đến hôm nay (${fmt(Math.min(todayDn(), plan.sEnd))}); sửa “Từ ngày”, “Đến ngày” nếu cần khoảng khác.`),
     todayDn() < plan.sStart ? h("div", { class: "msg warn" }, "Hôm nay còn trước ngày đầu vụ nên chưa có nhật ký để tạo. Kiểm tra lại ngày kết thúc vụ.") : null] : X.mode === "kt" ? [
     h("p", { class: "muted", style: "margin:8px 0 0" }, `Đầu vụ tính ngược: ${fmt(plan.sStart)} (ngày sau khi thu hoạch xong vụ trước), cuối vụ ${fmt(plan.stages[plan.stages.length - 1].end)}, dài ${plan.stages[plan.stages.length - 1].end - plan.sStart + 1} ngày. ${fi >= 0 ? `Các giai đoạn từ ra hoa đến thu hoạch giữ đúng ${tailDays} ngày theo quy trình; các giai đoạn trước ra hoa được giãn hoặc co theo tỷ lệ cho vừa.` : "Chưa đánh dấu giai đoạn hoa nở nên mọi giai đoạn được chia theo tỷ lệ."}`),
     (() => { const L = plan.stages[plan.stages.length - 1].end - plan.sStart + 1; return L < 300 || L > 430 ? h("div", { class: "msg warn" }, `Vụ dài ${L} ngày, khác nhiều so với chu kỳ 1 năm của sầu riêng. Kiểm tra lại ngày thu hoạch xong vụ trước.`) : null; })()] : [];
@@ -2740,7 +2758,8 @@ function renderXuat() {
     h("button", { class: "btn sm", style: "align-self:flex-end", onclick: () => { X.from = plan.sStart; X.to = plan.sEnd; renderXuat(); } }, "Cả vụ")),
     ...spanNote,
     h("p", { class: "muted", style: "margin:8px 0 0" }, `Quy trình áp dụng: ${cfg.xa}. Lịch chung của vụ (lô có ngày ra hoa, thu hoạch riêng sẽ theo lịch riêng):`),
-    h("div", { class: "timeline" }, plan.stages.map(s => h("span", {}, h("b", {}, s.vn), " ", `${fmt(s.start)} – ${fmt(s.end)}`)))));
+    h("div", { class: "timeline" }, plan.stages.map(s => h("span", {}, h("b", {}, s.vn), " ", `${fmt(s.start)} – ${fmt(s.end)}`))),
+    ...(plan.next || []).map(st => [h("p", { class: "muted", style: "margin:8px 0 0" }, `Vụ tiếp theo (ghi đến hôm nay):`), h("div", { class: "timeline" }, st.filter(s => s.start <= todayDn()).map(s => h("span", {}, h("b", {}, s.vn), " ", `${fmt(s.start)} – ${fmt(s.end)}`)))]).flat()));
   const inR = plan.active.filter(e => e.d >= X.from && e.d <= X.to && e.d >= plan.sStart && e.d <= plan.sEnd);
   const SLc = slimFor(r, plan, X.from, X.to), inK = SLc.gon ? inR.filter(e => !SLc.omit.has(e)) : inR;
   const cnt = {
@@ -3080,7 +3099,7 @@ function renderXuat() {
     const occs = cfg.occ.filter(o => { const p = PE.find(x => x.id === o.pest); return p && !quar(p) && plan.stages.some(s => s.id === o.stage); });
     const jobs = occs.map(o => {
       const picks = [];
-      for (const l of plan.lots) {
+      for (const l of plan.allLots || plan.lots) {
         const st = (l.Ls || plan.stages).find(s => s.id === o.stage); if (!st) continue;
         const m = plan.events.filter(e => e.kind === "mon" && !e.deleted && e.lot === l.k && e.d >= st.start && e.d <= st.end && e.d <= today).sort((a, b) => a.d - b.d)[0];
         if (m) picks.push(m);
@@ -3116,7 +3135,7 @@ function renderXuat() {
     const record = (o, picks, pid, val) => { for (const m of picks) { const x = { ...(o[m.key] || {}) }; x.obs = { ...(x.obs || {}), [pid]: val }; if (x.fly == null) x.fly = 0; o[m.key] = x; } };
     const apply = async () => {
       const pid = pSel.value, val = `${mSel.value}|${xSel.value}`, sid = sSel.value;
-      const lots = lotsSel.value === "all" ? plan.lots : plan.lots.filter(l => l.k === lotsSel.value);
+      const lots = lotsSel.value === "all" ? (plan.allLots || plan.lots) : (plan.allLots || plan.lots).filter(l => l.k === lotsSel.value);
       const picks = picksFor(sid, which.value, lots);
       if (!picks.length) { toast("Không có lần kiểm tra nào (đến hôm nay) trong giai đoạn này."); return; }
       const pn = PE.find(p => p.id === pid).vn;
@@ -3134,7 +3153,7 @@ function renderXuat() {
         ...cks.map(({ o, ck }) => { const p = PE.find(x => x.id === o.pest), st = plan.stages.find(x => x.id === o.stage); return h("label", { class: "row", style: "gap:6px;margin:2px 0" }, ck, `${p.vn} · ${st.vn} · mức ${o.muc} · ${o.xuLy === "hoa" ? "có phun thuốc" : "xử lý thủ công"}`); }),
         h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "btn sm pri", onclick: async () => {
           const sel = cks.filter(c => c.ck.checked).map(c => c.o); if (!sel.length) { toast("Chưa chọn đợt nào."); return; }
-          const jobs = sel.map(o => ({ o, picks: picksFor(o.stage, "first", plan.lots) })).filter(j => j.picks.length);
+          const jobs = sel.map(o => ({ o, picks: picksFor(o.stage, "first", plan.allLots || plan.lots) })).filter(j => j.picks.length);
           const n = jobs.reduce((a, j) => a + j.picks.length, 0);
           if (!n) { toast("Các giai đoạn đã chọn chưa có lần kiểm tra nào đến hôm nay."); return; }
           if (!await ask(`Ghi nhận ${jobs.length} đợt sâu bệnh vào ${n} lần kiểm tra của ${plan.lots.length} lô.${r.monNo ? "" : " Các lần kiểm tra còn lại (đến hôm nay) ghi không phát hiện; ruồi đục quả 0."}\n\nBạn xác nhận các đợt này đúng là đã gặp ngoài vườn (người kiểm tra sẽ ký nhật ký 02, 04). Rệp sáp không ghi.\n\nTiếp tục?`)) return;
