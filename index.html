@@ -1318,8 +1318,22 @@ const D = window.docx;
 const TNR = { ascii: "Times New Roman", hAnsi: "Times New Roman", eastAsia: "SimSun", cs: "Times New Roman" };
 const GREEN = "1E5E20";
 const cmT = x => Math.round(x * 567);
+// "Chỉ tiếng Việt": the Chinese (and English) half of every label and line is left out when the files are written
+let VN_ONLY = false;
+const CJK_C = "[\\u2E80-\\u9FFF\\uF900-\\uFAFF\\uFF00-\\uFFEF\\u3000-\\u303F]", CJK_RUN = `${CJK_C}(?:${CJK_C}|\\d|[.,](?=\\d)|\\s(?=${CJK_C}))*`;
+const CJK_RE = new RegExp(CJK_C), VN_DIA = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+const CJK_FIRST = new RegExp(`${CJK_RUN}\\s*/\\s+(?=[^\\s/\\d])`, "g"), CJK_AFTER = new RegExp(`\\s*/\\s*(?:\\d+\\s*)?${CJK_RUN}`, "g"), CJK_LEFT = new RegExp(`\\s*[–—-]?\\s*(?:\\d+)?${CJK_RUN}`, "g");
+function vo(t) {
+  if (!VN_ONLY || t == null) return t; t = String(t);
+  if (!CJK_RE.test(t)) return t;
+  if (!VN_DIA.test(t) && !/[A-Za-z]{2,}\s*\/|\/\s*[A-Za-z]{2,}/.test(t)) return "";   // a Chinese-only line (it may carry a product name)
+  t = t.replace(CJK_FIRST, "");
+  // "Việt / 中文": when what follows the slash is Chinese to the end of the line (no label, bracket or Vietnamese after it), drop it all
+  for (let m, re = new RegExp(`\\s*/\\s*(?=(?:\\d+\\s*)?${CJK_C})`, "g"); (m = re.exec(t));) { const rest = t.slice(m.index + m[0].length); if (!VN_DIA.test(rest) && !/[:|(–]/.test(rest)) { t = t.slice(0, m.index) + (/[)\]]+$/.exec(rest) || [""])[0]; break; } }
+  return t.replace(CJK_AFTER, "").replace(CJK_LEFT, "").replace(/\s+([:;,.])/g, "$1").replace(/^\s+/, "");
+}
 function runs(parts, o = {}) {
-  const arr = Array.isArray(parts) ? parts : [parts]; const out = []; let first = true;
+  const arr = (Array.isArray(parts) ? parts : [parts]).map(vo); const out = []; let first = true;
   for (const p of arr) {
     if (p == null || p === "") continue;
     out.push(new D.TextRun({ text: String(p), bold: o.b, italics: o.i, size: Math.round((o.s || 11) * 2), color: o.c, font: TNR, break: first ? undefined : 1 }));
@@ -1330,10 +1344,12 @@ function runs(parts, o = {}) {
 }
 function para(parts, o = {}) {
   const al = { c: D.AlignmentType.CENTER, r: D.AlignmentType.RIGHT, j: D.AlignmentType.JUSTIFIED }[o.al] || D.AlignmentType.LEFT;
+  if (VN_ONLY && (Array.isArray(parts) ? parts : [parts]).some(p => p != null && p !== "") && (Array.isArray(parts) ? parts : [parts]).every(p => !vo(p)))
+    return new D.Paragraph({ spacing: { after: 0, before: 0, line: 20, lineRule: D.LineRuleType.EXACT }, children: [new D.TextRun({ text: "", size: 2, font: TNR })] });
   return new D.Paragraph({ alignment: al, spacing: { after: Math.round((o.after ?? 4) * 20), before: Math.round((o.before || 0) * 20) }, children: runs(parts, o), bullet: o.bullet ? { level: 0 } : undefined, keepNext: o.keep ? true : undefined });
 }
 function labelLine(lab, val) {
-  return new D.Paragraph({ spacing: { after: 100 }, indent: { left: cmT(1.5) }, children: [new D.TextRun({ text: lab + ": ", bold: true, size: 24, font: TNR }), new D.TextRun({ text: val, size: 24, font: TNR })] });
+  return new D.Paragraph({ spacing: { after: 100 }, indent: { left: cmT(1.5) }, children: [new D.TextRun({ text: vo(lab) + ": ", bold: true, size: 24, font: TNR }), new D.TextRun({ text: vo(val), size: 24, font: TNR })] });
 }
 function tbl(headers, rows, widths, size = 8, center = []) {
   const W = widths.map(cmT);
@@ -1360,8 +1376,8 @@ function makeDoc(ctx, landscape, children) {
           borders: { pageBorderTop: border, pageBorderBottom: border, pageBorderLeft: border, pageBorderRight: border, pageBorders: { display: "allPages", offsetFrom: "page" } },
         },
       },
-      headers: { default: new D.Header({ children: [new D.Paragraph({ alignment: D.AlignmentType.RIGHT, children: [...(ctx.draft ? [new D.TextRun({ text: "BẢN NHÁP – KẾ HOẠCH THEO QUY TRÌNH, CHƯA PHẢI GHI CHÉP THỰC TẾ / 草稿   ", bold: true, size: 16, color: "C00000", font: TNR })] : []), new D.TextRun({ text: ctx.header, italics: true, size: 16, color: "595959", font: TNR })] })] }) },
-      footers: { default: new D.Footer({ children: [new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: [new D.TextRun({ children: ["Trang / 第 ", D.PageNumber.CURRENT, " / ", D.PageNumber.TOTAL_PAGES, " 页"], size: 16, font: TNR })] })] }) },
+      headers: { default: new D.Header({ children: [new D.Paragraph({ alignment: D.AlignmentType.RIGHT, children: [...(ctx.draft ? [new D.TextRun({ text: VN_ONLY ? "BẢN NHÁP – KẾ HOẠCH THEO QUY TRÌNH, CHƯA PHẢI GHI CHÉP THỰC TẾ   " : "BẢN NHÁP – KẾ HOẠCH THEO QUY TRÌNH, CHƯA PHẢI GHI CHÉP THỰC TẾ / 草稿   ", bold: true, size: 16, color: "C00000", font: TNR })] : []), new D.TextRun({ text: ctx.header, italics: true, size: 16, color: "595959", font: TNR })] })] }) },
+      footers: { default: new D.Footer({ children: [new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: [new D.TextRun({ children: VN_ONLY ? ["Trang ", D.PageNumber.CURRENT, " / ", D.PageNumber.TOTAL_PAGES] : ["Trang / 第 ", D.PageNumber.CURRENT, " / ", D.PageNumber.TOTAL_PAGES, " 页"], size: 16, font: TNR })] })] }) },
       children,
     }],
   });
@@ -1397,7 +1413,7 @@ function generalInfo(ctx) {
   for (const [k, v] of [["Người đại diện / 代表人", ctx.rep], ["Cây trồng / 作物", ctx.crop], ["Tổng diện tích / 总面积", `${ctx.area} ha`],
     ["Số hộ – số lô / 户数 – 地块数", `${ctx.nHo} hộ – ${ctx.nLo} lô / ${ctx.nHo}户 – ${ctx.nLo}个地块`], ["Tiêu chuẩn áp dụng / 适用标准", ctx.std || "–"],
     ["Địa chỉ vùng trồng / 种植区地址", ctx.addr], ["Mã số vùng trồng / 种植区代码", ctx.ma]])
-    out.push(new D.Paragraph({ bullet: { level: 0 }, spacing: { after: 20 }, children: [new D.TextRun({ text: k + ": ", bold: true, size: 21, font: TNR }), new D.TextRun({ text: v, size: 21, font: TNR })] }));
+    out.push(new D.Paragraph({ bullet: { level: 0 }, spacing: { after: 20 }, children: [new D.TextRun({ text: vo(k) + ": ", bold: true, size: 21, font: TNR }), new D.TextRun({ text: vo(v), size: 21, font: TNR })] }));
   return out;
 }
 function lotHeader(i, l, extra) {
@@ -1420,7 +1436,7 @@ const bi = (vn, cn) => cn ? [vn, cn] : [vn];
 const pestName = v => `${v.vn} / ${v.cn}${v.sci ? ` (${v.sci})` : ""}`;
 const pestLine = (v, muc) => `${v.vn} – ${muc} / ${v.cn} – ${MUC_M[muc]?.[1] || ""}`;
 const prodType = p => LOAI_M[p.loai] || LOAI_M.khac;
-const doseBi = d => d ? `${d} / ${doseCn(d)}` : "Theo liều trên nhãn / 按标签推荐用量";
+const doseBi = d => VN_ONLY ? (d || "Theo liều trên nhãn") : d ? `${d} / ${doseCn(d)}` : "Theo liều trên nhãn / 按标签推荐用量";
 const phiTxt = p => isPesticide(p) ? String(p.phi ?? "–") : "–";
 function catalogDose(p) {
   if (!isSpray(p)) return num(p.perTree) > 0 ? `${vnNum(num(p.perTree))} ${p.donVi || "kg"}/cây (cây ≥ 6 năm, cây non giảm theo tuổi)` : p.lieu || "";
@@ -1598,7 +1614,7 @@ function buildDocs(r, cfg, plan, from, to) {
       const rows = []; let k = 0;
       for (const e of byLot(l.k)) for (const x of e.prods) {
         const p = x.p, t = prodType(p);
-        rows.push([String(++k), fmt(e.d), e.person, p.ten, [t[1], t[2]], p.hoatChat, bi(x.purpose?.[0] || e.vn, x.purpose?.[1] || e.cn), doseBi(x.dose), x.amt && x.amt !== "–" ? bi(x.amt, doseCn(x.amt)) : "–", phiTxt(p),
+        rows.push([String(++k), fmt(e.d), e.person, p.ten, [t[1], t[2]], p.hoatChat, bi(x.purpose?.[0] || e.vn, x.purpose?.[1] || e.cn), doseBi(x.dose), x.amt && x.amt !== "–" ? bi(x.amt, VN_ONLY ? "" : doseCn(x.amt)) : "–", phiTxt(p),
           isPesticide(p) ? "Thu gom về bể chứa bao bì / 集中回收" : "Thu gom bao bì / 回收包装", ""]);
       }
       ch.push(rows.length ? tbl(H, rows, W, 7.5, [0, 1, 8, 9]) : para("Không sử dụng phân bón, thuốc / 未使用肥料及农药", { s: 10, i: true }));
@@ -2063,30 +2079,30 @@ async function loadQPhotos(r) {
   return miss;
 }
 function buildQ(r, cfg, plan, from, to) {
-  const l2 = r.qLang === "en" ? "en" : "cn", EN = l2 === "en";
+  const l2 = r.qLang === "en" ? "en" : "cn", EN = l2 === "en" && !VN_ONLY, VO = VN_ONLY;
   const A = qAuto(r, cfg, plan, from, to), V = k => qGet(r, A, k, l2);
   const T = qTables(r, cfg, plan, from, to);
   const FULL = 17.6, W = cmT(FULL), LB = "1F6FB2";
   const f_ = k => QF.find(x => x[0] === k);
-  const run = (text, o = {}) => new D.TextRun({ text, size: o.s || 19, font: TNR, bold: o.b, italics: o.i, color: o.c });
+  const run = (text, o = {}) => new D.TextRun({ text: vo(text), size: o.s || 19, font: TNR, bold: o.b, italics: o.i, color: o.c });
   // labels: Chinese / Vietnamese (English added only for the Vietnamese + English version)
-  const labelParas = k => { const f = f_(k); return [new D.Paragraph({ spacing: { after: 0 }, children: [run(f[3] + " / ", { c: LB }), ...(EN ? [run(f[4] + " / ", { c: LB })] : []), run(f[2], { b: true })] })]; };
+  const labelParas = k => { const f = f_(k); return [new D.Paragraph({ spacing: { after: 0 }, children: VO ? [run(f[2], { b: true })] : [run(f[3] + " / ", { c: LB }), ...(EN ? [run(f[4] + " / ", { c: LB })] : []), run(f[2], { b: true })] })]; };
   const valParas = k => {
     const [vn, sec] = V(k); const red = undefined;
     if (!vn && !sec) return [new D.Paragraph({ spacing: { after: 0 }, children: [run("……………………", { c: "C00000" })] })];
     const out = [];
     if (vn) String(vn).split("\n").forEach(t => out.push(new D.Paragraph({ spacing: { after: 0 }, children: [run(t, { c: red })] })));
-    if (sec && sec !== vn) String(sec).split("\n").forEach((t, i) => out.push(new D.Paragraph({ spacing: { after: 0, before: i === 0 ? 60 : 0 }, children: [run(t, { i: EN, c: red || "404040" })] })));
+    if (!VO && sec && sec !== vn) String(sec).split("\n").forEach((t, i) => out.push(new D.Paragraph({ spacing: { after: 0, before: i === 0 ? 60 : 0 }, children: [run(t, { i: EN, c: red || "404040" })] })));
     return out;
   };
   const cell = (children, w, o = {}) => new D.TableCell({ width: { size: w, type: D.WidthType.DXA }, columnSpan: o.span, shading: o.fill ? { fill: o.fill, type: D.ShadingType.CLEAR, color: "auto" } : undefined,
     margins: { left: 80, right: 80, top: 40, bottom: 40 }, verticalAlign: o.va, borders: o.nob ? { top: { style: D.BorderStyle.NONE, size: 0, color: "FFFFFF" }, bottom: { style: D.BorderStyle.NONE, size: 0, color: "FFFFFF" }, left: { style: D.BorderStyle.NONE, size: 0, color: "FFFFFF" }, right: { style: D.BorderStyle.NONE, size: 0, color: "FFFFFF" } } : undefined, children });
-  const tri = (cn, vn, en) => EN ? `${cn} / ${en} / ${vn}` : `${cn} / ${vn}`;
-  const secTitle = s => para(EN ? `${QSEC[s][1]} — ${QSEC[s][2].toUpperCase()} — ${QSEC[s][0].toUpperCase()}` : `${QSEC[s][1]} — ${QSEC[s][0].toUpperCase()}`, { s: 11, b: true, c: GREEN, before: 10, after: 4, keep: true });
+  const tri = (cn, vn, en) => VO ? vn : EN ? `${cn} / ${en} / ${vn}` : `${cn} / ${vn}`;
+  const secTitle = s => para(VO ? `${s}. ${QSEC[s][0].toUpperCase()}` : EN ? `${QSEC[s][1]} — ${QSEC[s][2].toUpperCase()} — ${QSEC[s][0].toUpperCase()}` : `${QSEC[s][1]} — ${QSEC[s][0].toUpperCase()}`, { s: 11, b: true, c: GREEN, before: 10, after: 4, keep: true });
   const LW = cmT(7.4), VW = W - LW;
   const kvTable = keys => new D.Table({ columnWidths: [LW, VW], layout: D.TableLayoutType.FIXED, width: { size: W, type: D.WidthType.DXA },
     rows: keys.map(k => new D.TableRow({ cantSplit: true, children: [cell(labelParas(k), LW, { fill: "F4F7F4" }), cell(valParas(k), VW)] })) });
-  const hd = (cn, vn, en) => EN ? [cn, en, vn] : [cn, vn];
+  const hd = (cn, vn, en) => VO ? [vn] : EN ? [cn, en, vn] : [cn, vn];
   const ch = [];
   if (!T.draft && FORCE_DRAFT) ch.push(para("BẢN NHÁP – phiếu hoặc hồ sơ còn thiếu thông tin bắt buộc (mục báo đỏ trong công cụ). Không dùng bản này để nộp. / 草稿", { s: 10.5, b: true, al: "c", c: "C00000", after: 6 }));
   if (T.draft) ch.push(para("BẢN NHÁP – còn lần kiểm tra chưa nhập kết quả thực tế; bảng giám sát để trống cho đến khi nhập. Không dùng bản này để nộp. / 草稿", { s: 10.5, b: true, al: "c", c: "C00000", after: 6 }));
@@ -2105,14 +2121,14 @@ function buildQ(r, cfg, plan, from, to) {
   ch.push(secTitle(3), kvTable(["svghChinh", "svghPhu"]));
   ch.push(secTitle(4));
   ch.push(para(tri("中方关注的有害生物在该种植场的发生情况、监测情况", "Tình hình phát sinh và giám sát sinh vật gây hại Trung Quốc quan tâm", "Occurrence and monitoring of pests concerned by China"), { s: 9.5, b: true, after: 2, keep: true }));
-  const yn = v => v ? `${v} / ${YN_L[v][l2]}` : "";
+  const yn = v => v ? (VO ? v : `${v} / ${YN_L[v][l2]}`) : "";
   ch.push(tbl([hd("有害生物名称", "Loài sinh vật gây hại", "Name of pests"), hd("诱捕器数量", "Số bẫy", "Number of traps"), hd("监测结果", "Bắt được / phát hiện", "Monitoring results"), hd("检查次数", "Số lần kiểm tra", "Checks"), hd("是否发生", "Có phát hiện", "Did it happen"), hd("最近一次", "Lần gần nhất", "Latest")],
-    T.rows.map(x => [[x.name[0], EN ? x.name[2] : x.name[1]], x.bay, x.bat, x.lan, yn(x.ph), x.last]), [5.4, 2.2, 2.6, 2.4, 2.4, 2.6], 8.5, [1, 2, 3, 4, 5]));
+    T.rows.map(x => [VO ? [x.name[0]] : [x.name[0], EN ? x.name[2] : x.name[1]], x.bay, x.bat, x.lan, yn(x.ph), x.last]), [5.4, 2.2, 2.6, 2.4, 2.4, 2.6], 8.5, [1, 2, 3, 4, 5]));
   ch.push(para("", { after: 4 }), kvTable(["coQT", "coHS", "phuongPhap", "ghiChuGS", "vanDeKhac"]));
   ch.push(secTitle(5), kvTable(["veSinh", "canhTac", "sinhVatLy", "hoaHoc"]));
   ch.push(para(tri("农药使用情况（提供防治记录）", "Tình hình sử dụng thuốc BVTV (cung cấp hồ sơ phòng trừ)", "Pesticide use (provide control records)"), { s: 9.5, b: true, before: 6, after: 2, keep: true }));
   ch.push(tbl([hd("时间", "Ngày", "Time"), hd("农药品种（有效成分）", "Thuốc (hoạt chất)", "Pesticide"), hd("使用量", "Liều lượng — tổng", "Usage"), hd("靶标生物", "Đối tượng phòng trừ", "Target"), hd("地块", "Số lô", "Lots"), hd("安全间隔期（天）", "Cách ly (ngày)", "PHI (days)")],
-    T.pest.length ? T.pest.map(x => [x.d, x.p, x.dose, EN ? [x.tg[0]] : x.tg, x.lots, x.phi]) : [["", "", "", "", "", ""]], [2, 3.6, 4, 3.8, 2.4, 1.8], 8, [0, 4, 5]));
+    T.pest.length ? T.pest.map(x => [x.d, x.p, x.dose, EN || VO ? [x.tg[0]] : x.tg, x.lots, x.phi]) : [["", "", "", "", "", ""]], [2, 3.6, 4, 3.8, 2.4, 1.8], 8, [0, 4, 5]));
   ch.push(para("", { after: 4 }), kvTable(["ghiChuThuoc"]));
   ch.push(secTitle(6), kvTable(["dangKy", "kiemTraTrongVu", "kiemTraTruocThu", "bienPhapTQ", "khacPhuc"]));
   ch.push(secTitle(7), kvTable(["kyThuat", "daoTao", "daoTaoGhiChu", "cdPhan", "cdPhanGhiChu", "cdDatNuoc", "cdDatNuocGhiChu", "thuHoach", "sanXuat", "sanLuong", "thoiGian"].filter(k => !k.endsWith("GhiChu") || V(k)[0])));
@@ -2125,7 +2141,7 @@ function buildQ(r, cfg, plan, from, to) {
   // appendix: picture list with the uploaded photos (placeholder when a group has none)
   ch.push(new D.Paragraph({ pageBreakBefore: true, alignment: D.AlignmentType.CENTER, spacing: { after: 120 }, children: [run(EN ? "附件1：图片清单 / APPENDIX 1: PICTURE LIST / PHỤ LỤC 1: HÌNH ẢNH MINH HỌA" : "附件1：图片清单 / PHỤ LỤC 1: HÌNH ẢNH MINH HỌA", { s: 13, b: true, c: GREEN })] }));
   const ph = (vn, cn) => new D.Table({ columnWidths: [W], width: { size: W, type: D.WidthType.DXA }, rows: [new D.TableRow({ height: { value: cmT(4.5), rule: D.HeightRule.ATLEAST }, children: [cell([
-    para(`[Chèn ảnh: ${vn}]`, { s: 10, i: true, al: "c", c: "C00000", before: 50, after: 0 }), para(`[插入图片：${cn}]`, { s: 9.5, i: true, al: "c", c: "C00000" })], W, { va: D.VerticalAlign.CENTER })] })] });
+    para(`[Chèn ảnh: ${vn}]`, { s: 10, i: true, al: "c", c: "C00000", before: 50, after: 0 }), ...(VO ? [] : [para(`[插入图片：${cn}]`, { s: 9.5, i: true, al: "c", c: "C00000" })])], W, { va: D.VerticalAlign.CENTER })] })] });
   const PX = cm => Math.round(cm / 2.54 * 96);
   const imgPara = (p, maxWcm, maxHcm) => {
     const buf = PHOTO_BUF[p.id]; if (!buf) return para(`[Không tải được ảnh: ${p.cap || p.id}]`, { s: 9, i: true, al: "c", c: "C00000" });
@@ -2145,7 +2161,7 @@ function buildQ(r, cfg, plan, from, to) {
     return [new D.Table({ columnWidths: [HW, HW], layout: D.TableLayoutType.FIXED, width: { size: HW * 2, type: D.WidthType.DXA }, borders: D.TableBorders.NONE, rows })];
   };
   const ap = (n, G) => para(`${n}. ${tri(G[1], G[2], G[3])}`, { s: 10.5, b: true, before: 10, after: 4, keep: true });
-  const desc = k => { if (!k) return []; const [vn, sec] = V(k); return [vn ? para(vn, { s: 10, al: "j", after: 2 }) : null, sec ? para(sec, { s: 9.5, i: EN, al: "j", c: "404040", after: 4 }) : null].filter(Boolean); };
+  const desc = k => { if (!k) return []; const [vn, sec] = V(k); return [vn ? para(vn, { s: 10, al: "j", after: 2 }) : null, sec && !VO ? para(sec, { s: 9.5, i: EN, al: "j", c: "404040", after: 4 }) : null].filter(Boolean); };
   Q_PH.forEach((G, i) => {
     const n = i + 1; ch.push(ap(n, G));
     if (G[0] === "sat") {
@@ -2181,7 +2197,7 @@ function buildQ(r, cfg, plan, from, to) {
       const info = [para(`${j + 1}. 农户 / Chủ hộ: ${l.chu || "–"}`, { s: 10, b: true, after: 2 }), para(`面积 / Diện tích: ${vnNum(num(l.dienTich))} ha`, { s: 9.5, after: 2 }),
         para(`株数 / Số cây: ${l.soCay || "–"}`, { s: 9.5, after: 2 }), para(`坐标 / Tọa độ: ${l.toaDo || "–"}`, { s: 9, after: 2 })];
       const pics = ps.length ? ps.flatMap((p, i) => [imgPara(p, 11.4, 8), para(`Hình ${++figN} / 图${figN}: ${shortCap(String(p.cap || "").replace(/ lô .+? – /, " – "), "") || `Ảnh vệ tinh – ${l.chu}`}`, { s: 8.5, i: true, al: "c", after: 4 })])
-        : [para(`[Chèn ảnh vệ tinh vườn hộ ${l.chu} có ranh giới]`, { s: 9.5, i: true, al: "c", c: "C00000", before: 22, after: 0 }), para(`[插入农户${l.chu}地块卫星图]`, { s: 9, i: true, al: "c", c: "C00000", after: 22 })];
+        : [para(`[Chèn ảnh vệ tinh vườn hộ ${l.chu} có ranh giới]`, { s: 9.5, i: true, al: "c", c: "C00000", before: 22, after: 0 }), ...(VO ? [] : [para(`[插入农户${l.chu}地块卫星图]`, { s: 9, i: true, al: "c", c: "C00000", after: 22 })])];
       return new D.TableRow({ cantSplit: true, children: [cell(info, IW, { va: D.VerticalAlign.CENTER }), cell(pics, PW, { va: D.VerticalAlign.CENTER })] });
     });
     ch.push(new D.Table({ columnWidths: [IW, PW], layout: D.TableLayoutType.FIXED, width: { size: W, type: D.WidthType.DXA }, rows: [hdr, ...rows] }));
@@ -2192,7 +2208,7 @@ function buildQ(r, cfg, plan, from, to) {
 // what still needs to be added before submission
 function qIssues(r, A, l2 = "cn") {
   const out = [];
-  for (const f of QF) { if (f[0] === "cdPhanGhiChu" && qGet(r, A, "cdPhan", l2)[0] !== "Có") continue; const v = qGet(r, A, f[0], l2); if (!v[0] && f[6] === "miss") out.push(["err", f[2]]); else if (!v[0] && f[6] === "opt" && f[1] !== 8) out.push(["warn", f[2]]); else if (f[5] === "b" && v[0] && !v[1] && f[6]) out.push(["warn", `${f[2]}: chưa có bản ${L2N[l2]}`]); }
+  for (const f of QF) { if (f[0] === "cdPhanGhiChu" && qGet(r, A, "cdPhan", l2)[0] !== "Có") continue; const v = qGet(r, A, f[0], l2); if (!v[0] && f[6] === "miss") out.push(["err", f[2]]); else if (!v[0] && f[6] === "opt" && f[1] !== 8) out.push(["warn", f[2]]); else if (f[5] === "b" && v[0] && !v[1] && f[6] && !r.vnOnly) out.push(["warn", `${f[2]}: chưa có bản ${L2N[l2]}`]); }
   { const dg = String(qGet(r, A, "maDG", l2)[0] || "").trim(); if (dg && !/^VN-[A-Z]{2,8}-\d{2,6}$/i.test(dg)) out.push(["warn", `Mã cơ sở đóng gói “${dg}” chưa đúng dạng mã đã cấp (VD: VN-DLPH-079). Kiểm tra lại trên quyết định cấp mã.`]); }
   Q_PH.forEach(([g, , vn], i) => { if (!photosOf(r, g).length) out.push(["warn", `Phụ lục 1, nhóm ${i + 1} (${vn}): chưa có ảnh`]); });
   if (!r.nkLink) out.push(["warn", "Phụ lục 1: chưa có link nhật ký điện tử, mục 7 (link và mã QR) sẽ không in trong phiếu"]);
@@ -2842,7 +2858,7 @@ function renderXuat() {
     if (notes.length && !await ask(notes.join("\n\n") + "\n\nTiếp tục tải?")) return;
     btnZip.disabled = true; const old = btnZip.textContent; btnZip.textContent = "Đang tạo file…";
     try {
-      const pl = mk();
+      const pl = mk(); VN_ONLY = !!r.vnOnly;
       if (withQ) { const miss = await loadQPhotos(r); if (miss.length) toast(`Không tải được ${miss.length} ảnh phụ lục; phiếu sẽ ghi chỗ trống.`); }
       const { files, tag } = buildDocs(r, cfg, pl, X.from, X.to);
       if (which === 5 || (which == null && X.withQ !== false)) files.push([`06_Phieu_khao_sat_vung_trong_${tag}.docx`, buildQ(r, cfg, pl, X.from, X.to)]);
@@ -2854,6 +2870,7 @@ function renderXuat() {
         await saveFile(`Ho_so_MSVT_${tag}.zip`, await zip.generateAsync({ type: "blob" }));
       }
     } catch (e) { console.error(e); toast("Lỗi tạo file: " + e.message); }
+    VN_ONLY = false;
     btnZip.disabled = false; btnZip.textContent = old; SKIP_PENDING = false;
   }
   el.append(h("div", { class: "card" }, h("h2", {}, "Bộ hồ sơ sẽ xuất"),
@@ -2865,8 +2882,10 @@ function renderXuat() {
       const inp = h("input", { type: "number", min: 1, step: 1, value: r.maxNk || "", placeholder: "VD 40", style: "width:110px" });
       inp.addEventListener("change", () => { const v = Math.round(num(inp.value)); r.maxNk = v > 0 ? v : ""; persist("regions", r.id); renderXuat(); });
       const lpl = SLx.after && plan.lots.length ? Math.round(SLx.after / plan.lots.length) : 0;
+      const lgSel = h("select", {}, [["", "Song ngữ (Việt – Trung; phiếu khảo sát theo lựa chọn Việt + Trung hoặc Việt + Anh)"], ["vn", "Chỉ tiếng Việt"]].map(([v, t]) => h("option", { value: v }, t)));
+      lgSel.value = r.vnOnly ? "vn" : ""; lgSel.addEventListener("change", () => { r.vnOnly = lgSel.value === "vn"; persist("regions", r.id); renderXuat(); });
       return h("div", { style: "margin-top:10px;padding:10px 12px;border:1px solid var(--line, #dde3dc);border-radius:8px" },
-        h("div", { class: "row" }, h("label", { class: "f" }, "Kiểu hồ sơ", sel), mode === "so" ? h("label", { class: "f" }, "Số dòng tối đa mỗi lô", inp) : null),
+        h("div", { class: "row" }, h("label", { class: "f" }, "Kiểu hồ sơ", sel), mode === "so" ? h("label", { class: "f" }, "Số dòng tối đa mỗi lô", inp) : null, h("label", { class: "f" }, "Ngôn ngữ hồ sơ", lgSel)),
         mode === "gon" ? h("p", { class: "muted", style: "margin:6px 0 0" }, `Thu gọn lấy nhật ký canh tác làm chuẩn: mỗi lô khoảng ${NK_GON.min}–${NK_GON.max} dòng. Luôn giữ thu hoạch và các lần phát hiện, xử lý sâu bệnh; mỗi giai đoạn của từng vụ ít nhất một dòng; phần còn lại ưu tiên dùng thuốc BVTV rồi đến bón phân, rải đều qua các giai đoạn, thêm vài công việc chăm sóc chính và lần kiểm tra không phát hiện; việc tưới nước chỉ ghi tối đa 2 dòng. Nhật ký sâu bệnh, phân thuốc, ISPM 6 và ra vào chỉ ghi đúng các dòng đó, nên cả bộ khớp nhau.`)
           : mode === "so" ? h("p", { class: "muted", style: "margin:6px 0 0" }, `Chỉ bớt dòng ở nhật ký canh tác: luôn giữ mọi lần dùng phân bón, thuốc BVTV, phát hiện sâu bệnh và thu hoạch; mỗi giai đoạn có ít nhất một dòng (vụ này có ${nSt} giai đoạn). Các nhật ký khác ghi đủ.`)
           : h("p", { class: "muted", style: "margin:6px 0 0" }, "Ghi mọi công việc, mọi lần kiểm tra định kỳ trong khoảng ngày đã chọn."),
