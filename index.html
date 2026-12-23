@@ -1478,12 +1478,32 @@ function compactPlan(plan, from, to) {
   const out = { omit: new Set(), over: [], before: 0, after: 0, maxLot: 0, minLot: Infinity, on: true, gon: true };
   const ev = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd && !pendSkip(e));
   const sk = e => (/^v\d+\|/.exec(e.key) || [""])[0] + e.stage.id; // stage of its own season
+  const isPest = e => e.pests && e.pests.length > 0, isThu = e => e.nk === "thu", isChem = e => e.prods.some(x => isPesticide(x.p) || isGrowthReg(x.p));
+  // Pesticide applications of the process are kept in full, the same ones on every lot, so the region tables (06) agree with each lot's logs.
+  // Only when a long period would push a lot past the maximum are they thinned, and then the same applications are dropped on every lot.
+  const gk = e => e.key.replace(e.lot + "|", "");
+  const sprays = ev.filter(e => e.kind === "task" && isChem(e));
+  let sprayOK = null;
+  {
+    const per = {}; for (const e of ev) if (isThu(e) || isPest(e) || (e.kind === "task" && isChem(e))) per[e.lot] = (per[e.lot] || 0) + 1;
+    const fixed = {}; for (const e of ev) if (isThu(e) || isPest(e)) fixed[e.lot] = (fixed[e.lot] || 0) + 1;
+    const limit = NK_GON.max - 4;
+    if (Math.max(0, ...Object.values(per)) > limit) {
+      const G = new Map(); for (const e of sprays) { const k = gk(e), o = G.get(k); if (!o || e.d < o.d) G.set(k, { k, d: e.d, s: sk(e) }); }
+      const list = [...G.values()].sort((a, b) => a.d - b.d), B = Math.max(0, limit - Math.max(0, ...Object.values(fixed)));
+      sprayOK = new Set(); const st = [...new Set(list.map(x => x.s))], got = {};
+      while (sprayOK.size < Math.min(B, list.length)) {
+        const s0 = st.filter(x => list.some(y => y.s === x && !sprayOK.has(y.k))).sort((a, b) => (got[a] || 0) - (got[b] || 0) || st.indexOf(a) - st.indexOf(b))[0];
+        const c = list.filter(y => y.s === s0 && !sprayOK.has(y.k)); sprayOK.add(c[Math.floor((c.length - 1) / 2)].k); got[s0] = (got[s0] || 0) + 1;
+      }
+      out.thin = list.length - sprayOK.size;
+    }
+  }
   for (const l of plan.lots) {
     // each lot gets its own target between 30 and 40 (fixed per lot, so re-exports give the same rows)
     const T = NK_GON.min + [...String(l.ma || l.k) + (l.chu || "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % (NK_GON.max - NK_GON.min + 1);
     const L = ev.filter(e => e.lot === l.k).sort((a, b) => a.d - b.d); out.before += L.length;
     const stages = [...new Set(L.map(sk))];
-    const isPest = e => e.pests && e.pests.length > 0, isThu = e => e.nk === "thu", isChem = e => e.prods.some(x => isPesticide(x.p) || isGrowthReg(x.p));
     const keep = new Set();
     const nIn = s => { let n = 0; for (const e of keep) if (sk(e) === s) n++; return n; };
     // take n rows of a list, always from the stage that has the fewest rows so far, the middle one of that stage's candidates; cap = rows of this list allowed per stage
@@ -1501,24 +1521,29 @@ function compactPlan(plan, from, to) {
     const pests = L.filter(e => isPest(e) && !keep.has(e)), room = Math.max(0, T - keep.size - stages.length);
     if (pests.length <= room) pests.forEach(e => keep.add(e));
     else { take(pests.filter(e => e.prods.length), room); take(pests, room - [...keep].filter(isPest).length); }
+    L.filter(e => e.kind === "task" && isChem(e) && (!sprayOK || sprayOK.has(gk(e)))).forEach(e => keep.add(e));
     const rest = () => L.filter(e => !keep.has(e) && !isPest(e));
-    const chem = () => rest().filter(isChem), fert = () => rest().filter(e => e.prods.length && !isChem(e));
+    const chem = () => [], fert = () => rest().filter(e => e.prods.length && !isChem(e));
     const work = () => rest().filter(e => e.kind === "task" && !e.prods.length && !nkWater(e)), water = () => rest().filter(nkWater);
     const mons = () => rest().filter(e => e.kind === "mon" && e.entered && !e.prods.length);
     // every stage at least once: a pesticide use, else a fertilizer use, a task, a check
     for (const s of stages) if (!nIn(s)) { const c = [chem(), fert(), work(), mons(), water()].map(a => a.filter(e => sk(e) === s)).find(a => a.length); if (c) keep.add(c[Math.floor((c.length - 1) / 2)]); }
     const R = Math.max(0, T - keep.size);
-    const qFert = Math.min(fert().length, Math.round(R * 0.25)), qWork = Math.min(work().length, Math.round(R * 0.1)), qMon = Math.min(mons().length, R >= 6 ? 1 : 0), qWater = Math.min(water().length, R >= 10 ? 2 : R >= 5 ? 1 : 0);
-    take(chem(), R - qFert - qWork - qMon - qWater);
+    const qFert = Math.min(fert().length, Math.round(R * 0.6)), qWork = Math.min(work().length, Math.round(R * 0.2)), qMon = Math.min(mons().length, R >= 6 ? 1 : 0), qWater = Math.min(water().length, R >= 10 ? 2 : R >= 5 ? 1 : 0);
     take(fert(), qFert); take(work(), qWork); take(mons(), qMon); take(water(), qWater, 1);
     // rows still free (a category ran short): pesticide, fertilizer, tasks, checks; watering stays capped
-    for (const f of [chem, fert, work, mons]) take(f(), T - keep.size);
+    for (const f of [fert, work, mons]) take(f(), T - keep.size);
     for (const e of L) if (!keep.has(e)) out.omit.add(e);
     if (keep.size > NK_GON.max) out.over.push([l.ma, keep.size]);
     out.after += keep.size; out.maxLot = Math.max(out.maxLot, keep.size); out.minLot = Math.min(out.minLot, keep.size);
   }
   if (out.minLot === Infinity) out.minLot = 0;
   return out;
+}
+// rows of the logs of an export: 06 (questionnaire) totals are taken from the same rows, so they agree with the lot logs
+function keptEv(r, plan, from, to) {
+  const ev = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd && !pendSkip(e));
+  const SL = slimFor(r, plan, from, to); return SL.gon ? ev.filter(e => !SL.omit.has(e)) : ev;
 }
 // the row selection used by every logbook of an export: full, compact (30–40 rows) or a custom cap
 const nkModeOf = r => r.nkMode || (Math.round(num(r.maxNk)) > 0 ? "so" : "full");
@@ -1540,8 +1565,10 @@ function buildDocs(r, cfg, plan, from, to) {
     tinhShort: (r.info.tinh || "").replace(/^Tỉnh\s+|^Thành phố\s+/i, "") || "………",
   };
   const SL = slimFor(r, plan, from, to);
-  const evK = SL.gon ? ev.filter(e => !SL.omit.has(e)) : ev; // compact: 02–05 follow exactly the rows kept in 01
+  const evK = SL.gon ? ev.filter(e => !SL.omit.has(e)) : ev; // compact: 02, 03 follow exactly the rows kept in 01
   const byLot = k => evK.filter(e => e.lot === k);
+  // monitoring (04) and the entry log (05) always carry every periodic check, so the frequency on file matches the stated one
+  const byLotMon = k => ev.filter(e => e.lot === k && (e.kind === "mon" || !SL.omit.has(e)));
   const draftLots = new Set(ev.filter(e => e.kind === "mon" && !e.entered && e.d <= todayDn()).map(e => e.lot));
   ctx.draftLots = draftLots.size; ctx.draft = draftLots.size || (FORCE_DRAFT ? 1 : 0);
   lots.forEach(l => { l.draftMark = draftLots.has(l.k); });
@@ -1557,8 +1584,8 @@ function buildDocs(r, cfg, plan, from, to) {
     const H = [["STT", "序号"], ["Ngày", "日期"], ["Giai đoạn sinh trưởng", "生长阶段"], ["Nội dung công việc", "作业内容"], ["SVGH phát hiện", "发现的有害生物"], ["Biện pháp xử lý", "处理措施"],
       ["Tên phân bón / thuốc BVTV", "肥料/农药名称"], ["Hoạt chất", "有效成分"], ["Liều lượng", "用量"], ["Cách ly (ngày)", "安全间隔期(天)"], ["Người thực hiện", "执行人"], ["Ghi chú", "备注"]];
     const W = [0.8, 1.7, 1.9, 3.9, 2.6, 3.4, 2.1, 1.9, 1.9, 1.1, 1.8, 3.2];
-    if (SL.on && SL.omit.size) ch.push(para("Nhật ký ghi các công việc chính của từng giai đoạn: mọi lần sử dụng phân bón, thuốc BVTV, phát hiện sinh vật gây hại và thu hoạch được ghi đầy đủ; các lần kiểm tra định kỳ ghi đầy đủ trong hồ sơ giám sát ISPM 6. / 本记录记载各生长阶段的主要作业：所有肥料、农药使用、有害生物发现及采收均完整记录；定期检查详见ISPM 6监测记录。", { s: 9, i: true, after: 4 }));
-    if (SL.gon) ch.push(para("Bản thu gọn: mỗi lô ghi khoảng 30–40 dòng gồm các công việc quan trọng, mọi lần phát hiện và xử lý sâu bệnh, sử dụng thuốc BVTV và thu hoạch; nhật ký sâu bệnh, phân thuốc, ISPM 6 và ra vào ghi đúng các dòng này. / 精简版：每个地块记录约30–40条主要作业，包括全部病虫害发现与处理、农药使用及采收；病虫害、肥药、ISPM 6及出入记录与本记录一致。", { s: 9.5, i: true, after: 6 }));
+    if (SL.on && SL.omit.size && !SL.gon) ch.push(para("Nhật ký ghi các công việc chính của từng giai đoạn: mọi lần sử dụng phân bón, thuốc BVTV, phát hiện sinh vật gây hại và thu hoạch được ghi đầy đủ; các lần kiểm tra định kỳ ghi đầy đủ trong hồ sơ giám sát ISPM 6. / 本记录记载各生长阶段的主要作业：所有肥料、农药使用、有害生物发现及采收均完整记录；定期检查详见ISPM 6监测记录。", { s: 9, i: true, after: 4 }));
+    if (SL.gon) ch.push(para(`Bản thu gọn: mỗi lô ghi các công việc chính của từng giai đoạn gồm ${SL.thin ? "các lần" : "mọi lần"} sử dụng thuốc BVTV, mọi lần phát hiện và xử lý sinh vật gây hại, thu hoạch và các lần bón phân, chăm sóc chính; nhật ký sâu bệnh và nhật ký phân thuốc ghi đúng các dòng này. Toàn bộ các lần kiểm tra bẫy, điều tra định kỳ ghi trong hồ sơ giám sát ISPM 6 và nhật ký ra vào. / 精简版：每个地块记录各阶段主要作业，包括${SL.thin ? "" : "全部"}农药使用、全部有害生物发现与处理、采收及主要施肥和管理作业；病虫害记录和肥药记录与本记录一致。全部诱捕器检查和定期调查记入ISPM 6监测记录及出入记录。`, { s: 9.5, i: true, after: 6 }));
     lots.forEach((l, i) => {
       ch.push(...lotHeader(i + 1, l, true));
       const rows = byLot(l.k).filter(e => !SL.omit.has(e)).map((e, k) => [String(k + 1), fmt(e.d), bi(e.stage.vn, e.stage.cn), bi(e.vn, e.cn),
@@ -1635,7 +1662,7 @@ function buildDocs(r, cfg, plan, from, to) {
       [`2. Sinh vật gây hại khác – điều tra 5 điểm chéo góc, mỗi điểm 2 cây, mỗi cây 4 hướng, khoảng ${se(cfg)} ngày/lần cùng ngày kiểm tra định kỳ và khi phát hiện sinh vật gây hại / 其他有害生物 – 五点对角线取样，每点2株，每株4个方位，约每${se(cfg)}天一次，与定期检查同日进行，发现有害生物时加测。`, true],
       ["• Các loài rệp sáp thuộc đối tượng kiểm dịch: Dysmicoccus neobrevipes, Planococcus minor, Planococcus lilacinus, Pseudococcus jackbeardsleyi, Exallomochlus hispidus. / 检疫性粉蚧种类如上。", false],
       ["• Phân cấp mật độ / 密度分级:  không phát hiện (–) · 1–10 con (+) · 11–20 con (++) · >20 con (+++).", false],
-      ["3. Mỗi lần kiểm tra bẫy và điều tra 5 điểm ứng với dòng “Kiểm tra sâu bệnh định kỳ” cùng ngày trong nhật ký canh tác; sinh vật gây hại phát hiện được ghi trong nhật ký sâu bệnh. / 每次诱捕器检查及五点调查对应农事操作记录中同日的“定期病虫害检查”；发现的有害生物记入病虫害记录。", true]].forEach(([t, b]) => ch.push(para(t, { s: 10, b, after: 2 })));
+      [SL.gon ? "3. Hồ sơ này ghi toàn bộ các lần kiểm tra bẫy và điều tra 5 điểm; nhật ký canh tác (bản thu gọn) chỉ ghi lại các lần kiểm tra có phát hiện sinh vật gây hại. Sinh vật gây hại phát hiện được ghi trong nhật ký sâu bệnh. / 本记录载明全部诱捕器检查及五点调查；农事操作记录（精简版）仅记载发现有害生物的检查。发现的有害生物记入病虫害记录。" : "3. Mỗi lần kiểm tra bẫy và điều tra 5 điểm ứng với dòng “Kiểm tra sâu bệnh định kỳ” cùng ngày trong nhật ký canh tác; sinh vật gây hại phát hiện được ghi trong nhật ký sâu bệnh. / 每次诱捕器检查及五点调查对应农事操作记录中同日的“定期病虫害检查”；发现的有害生物记入病虫害记录。", true]].forEach(([t, b]) => ch.push(para(t, { s: 10, b, after: 2 })));
     ch.push(para("III. KẾT QUẢ GIÁM SÁT THEO LÔ / 各地块监测结果", { s: 12, b: true, c: GREEN, before: 8 }));
     lots.forEach((l, i) => {
       ch.push(...lotHeader(i + 1, l, true));
@@ -1644,8 +1671,8 @@ function buildDocs(r, cfg, plan, from, to) {
       ch.push(tbl([["STT", "序号"], ["Mã bẫy", "诱捕器编号"], ["Loại bẫy", "诱捕器类型"], ["Vị trí đặt", "放置位置"], ["Tọa độ GPS", "坐标"], ["Ghi chú", "备注"]],
         traps.map((t, k) => [String(k + 1), t.code, bi(t.vn, t.cn), bi(t.pos, t.posCn), l.toaDo || "–", "Tọa độ GPS của lô; treo cao 1,5 m / 采用地块坐标；悬挂高度1.5米"]), [1, 2.8, 5, 4, 4.5, 5], 8.5, [0, 1]));
       ch.push(para("2. Kiểm tra bẫy / 诱捕器检查记录", { s: 10.5, b: true, before: 6, after: 2 }));
-      const rows = []; let k = 0, prevD = -Infinity;
-      const lotEv = byLot(l.k);
+      const rows = []; let k = 0, prevD = -Infinity, lureD = null;
+      const lotEv = byLotMon(l.k);
       for (const e of lotEv.filter(e => e.kind === "mon")) {
         const ns = traps.map(t => t.fly ? (e.fly == null ? "" : String(e.fly)) : "–"); k++;
         // bẫy dính vàng/xanh: ghi các loài rầy, bọ trĩ đã ghi nhận ở lô trong kỳ kiểm tra này (lấy từ nhật ký, không tự thêm)
@@ -1654,15 +1681,17 @@ function buildDocs(r, cfg, plan, from, to) {
           if (/rầy|bọ trĩ/i.test(f.v.vn) && !caught.has(f.v.id)) caught.set(f.v.id, f);
         prevD = e.d;
         const other = caught.size ? [[...caught.values()].map(f => `${f.v.vn} ${(MUC_M[f.muc] || MUC[0])[2]}`).join("; "), [...caught.values()].map(f => `${f.v.cn} ${(MUC_M[f.muc] || MUC[0])[2]}`).join("；")] : "–";
+        // pheromone lure replaced about every 6 weeks (the stated schedule): noted on the check where it falls due
+        if (lureD == null) lureD = e.d; const lure = e.fly != null && e.d - lureD >= 40 && traps.some(t => t.fly); if (lure || e.fly > 0) lureD = e.d;
         rows.push([String(k), fmt(e.d), traps.map(t => `${t.code}: ${t.vn}`), ns, other,
-          e.fly == null ? "" : e.fly > 0 ? ["Phát hiện ruồi đục quả: thay mồi, vệ sinh khu vực, báo cán bộ BVTV", "发现果实蝇：更换诱芯，清洁周边，报告植保人员"] : ["Không phát hiện ruồi đục quả, bẫy hoạt động bình thường", "未发现果实蝇，诱捕器正常"], e.person]);
+          e.fly == null ? "" : e.fly > 0 ? ["Phát hiện ruồi đục quả: thay mồi, vệ sinh khu vực, báo cán bộ BVTV", "发现果实蝇：更换诱芯，清洁周边，报告植保人员"] : lure ? ["Không phát hiện ruồi đục quả; thay mồi pheromone định kỳ, vệ sinh bẫy", "未发现果实蝇；定期更换诱芯并清洁诱捕器"] : ["Không phát hiện ruồi đục quả, bẫy hoạt động bình thường", "未发现果实蝇，诱捕器正常"], e.person]);
       }
       ch.push(rows.length ? tbl([["STT", "序号"], ["Ngày kiểm tra", "检查日期"], ["Mã – loại bẫy", "诱捕器"], ["Số ruồi đục quả", "果实蝇数量"], ["Sinh vật khác bắt được", "其他捕获生物"], ["Biện pháp xử lý", "处理措施"], ["Người điều tra", "调查人"]],
         rows, [1, 2, 6.2, 2, 3.4, 5.6, 3.2], 8, [0, 1, 3, 4]) : para("Không có lần kiểm tra bẫy trong khoảng thời gian này / 本期间无诱捕器检查记录", { s: 9.5, i: true }));
       ch.push(para("3. Điều tra 5 điểm chéo góc / 五点对角线调查", { s: 10.5, b: true, before: 6, after: 2 }));
       const sr = []; k = 0;
       const PTS = ["Đ1", "Đ2", "Đ3", "Đ4", "Đ5"];
-      for (const e of byLot(l.k).filter(e => e.survey)) {
+      for (const e of byLotMon(l.k).filter(e => e.survey)) {
         const hitPts = new Set();
         for (const f of e.found) {
           const pts = POINTS[f.muc] || POINTS["Thấp"]; pts.forEach(p => hitPts.add(p));
@@ -1688,7 +1717,7 @@ function buildDocs(r, cfg, plan, from, to) {
     lots.forEach((l, i) => {
       ch.push(...lotHeader(i + 1, l, false));
       const vis = new Map();
-      for (const e of byLot(l.k)) {
+      for (const e of byLotMon(l.k)) {
         const key = e.d + "|" + e.person; if (!vis.has(key)) vis.set(key, { d: e.d, person: e.person, acts: [] });
         const a = vis.get(key).acts; if (!a.some(x => x[0] === e.vn)) a.push([e.vn, e.cn]);
       }
@@ -1908,7 +1937,7 @@ function qAuto(r, cfg, plan, from, to) {
   A.hoaHoc = [`Chỉ dùng thuốc BVTV trong Danh mục được phép sử dụng tại Việt Nam và đáp ứng quy định của GACC${chemN.length ? ` (như ${chemN.join(", ")})` : ""}; phun theo nguyên tắc 4 đúng và đảm bảo thời gian cách ly trước thu hoạch.`,
     `仅使用越南许可目录内且符合海关总署要求的农药${chemN.length ? `（如${chemN.join("、")}）` : ""}；按“四正确”原则施药并严格遵守采前安全间隔期。`,
     `Only plant protection products permitted in Vietnam and compliant with GACC regulations are used${chemN.length ? ` (e.g., ${chemN.join(", ")})` : ""}; spraying follows the "4 Right Principles" with pre-harvest intervals strictly observed.`];
-  const sp = ev.filter(e => e.prods.some(x => isPesticide(x.p)));
+  const sp = keptEv(r, plan, from, to).filter(e => e.prods.some(x => isPesticide(x.p)));
   if (sp.length) {
     const a = Math.min(...sp.map(e => e.d)), b = Math.max(...sp.map(e => e.d));
     A.ghiChuThuoc = [`Số liệu tổng hợp từ nhật ký sử dụng thuốc BVTV của các nông hộ từ ngày ${fmt(a)} đến ${fmt(b)}; các lượt phun tuân thủ liều lượng theo nhãn và thời gian cách ly.`,
@@ -1953,7 +1982,7 @@ function qGet(r, A, k, l2 = "cn") {
 }
 // monitoring and pesticide tables from the logs
 function qTables(r, cfg, plan, from, to) {
-  const ev = plan.active.filter(e => e.d >= from && e.d <= to && !pendSkip(e));
+  const ev = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd && !pendSkip(e));
   const mons = ev.filter(e => e.kind === "mon" && e.entered), allMons = ev.filter(e => e.kind === "mon");
   const nLot = plan.lots.length;
   const rows = [];
@@ -1968,9 +1997,9 @@ function qTables(r, cfg, plan, from, to) {
     const hit = mons.filter(e => e.pests.some(x => pid.includes(x.v.id)));
     rows.push({ name: [vn, `${cn}（${sci}）`, en], bay: "–", bat: mons.length ? String(hit.length) : "", lan: String(mons.length), ph: mons.length ? (hit.length ? "Có" : "Không") : "", last: mons.length ? (hit.length ? lastD(hit) : lastD(mons)) : "" });
   }
-  // pesticide use: one row per date and product, summed over lots
+  // pesticide use: one row per date and product, summed over lots (the rows the lot logs carry)
   const g = new Map();
-  for (const e of ev) for (const x of e.prods) {
+  for (const e of keptEv(r, plan, from, to)) for (const x of e.prods) {
     if (!isPesticide(x.p)) continue; const k = e.d + "|" + x.p.ten;
     if (!g.has(k)) g.set(k, { d: e.d, p: x.p, lots: new Set(), area: 0, ml: 0, w: 0, tg: new Set(), tgc: new Set() });
     const o = g.get(k); if (!o.lots.has(e.lot)) { o.lots.add(e.lot); o.area += num(e.L.dienTich); }
@@ -2804,8 +2833,8 @@ function renderXuat() {
   const SLc = slimFor(r, plan, X.from, X.to), inK = SLc.gon ? inR.filter(e => !SLc.omit.has(e)) : inR;
   const cnt = {
     ct: inR.length - SLc.omit.size, sb: inK.reduce((a, e) => a + e.pests.length, 0),
-    pt: inK.reduce((a, e) => a + e.prods.length, 0), bay: inK.filter(e => e.kind === "mon").length * cfg.traps.length, dt: inK.filter(e => e.survey).length,
-    rv: new Set(inK.map(e => e.lot + e.d + e.person)).size,
+    pt: inK.reduce((a, e) => a + e.prods.length, 0), bay: inR.filter(e => e.kind === "mon").length * cfg.traps.length, dt: inR.filter(e => e.survey).length,
+    rv: new Set(inR.filter(e => e.kind === "mon" || !SLc.omit.has(e)).map(e => e.lot + e.d + e.person)).size,
   };
   const pk = `${r.id}__${YR()}`;
   const ed = () => (S.edits[pk] = S.edits[pk] || {});
@@ -2886,7 +2915,7 @@ function renderXuat() {
       lgSel.value = r.vnOnly ? "vn" : ""; lgSel.addEventListener("change", () => { r.vnOnly = lgSel.value === "vn"; persist("regions", r.id); renderXuat(); });
       return h("div", { style: "margin-top:10px;padding:10px 12px;border:1px solid var(--line, #dde3dc);border-radius:8px" },
         h("div", { class: "row" }, h("label", { class: "f" }, "Kiểu hồ sơ", sel), mode === "so" ? h("label", { class: "f" }, "Số dòng tối đa mỗi lô", inp) : null, h("label", { class: "f" }, "Ngôn ngữ hồ sơ", lgSel)),
-        mode === "gon" ? h("p", { class: "muted", style: "margin:6px 0 0" }, `Thu gọn lấy nhật ký canh tác làm chuẩn: mỗi lô khoảng ${NK_GON.min}–${NK_GON.max} dòng. Luôn giữ thu hoạch và các lần phát hiện, xử lý sâu bệnh; mỗi giai đoạn của từng vụ ít nhất một dòng; phần còn lại ưu tiên dùng thuốc BVTV rồi đến bón phân, rải đều qua các giai đoạn, thêm vài công việc chăm sóc chính và lần kiểm tra không phát hiện; việc tưới nước chỉ ghi tối đa 2 dòng. Nhật ký sâu bệnh, phân thuốc, ISPM 6 và ra vào chỉ ghi đúng các dòng đó, nên cả bộ khớp nhau.`)
+        mode === "gon" ? h("p", { class: "muted", style: "margin:6px 0 0" }, `Thu gọn lấy nhật ký canh tác làm chuẩn: mỗi lô khoảng ${NK_GON.min}–${NK_GON.max} dòng. Luôn giữ thu hoạch, mọi lần phát hiện, xử lý sâu bệnh và mọi lần phun thuốc BVTV (giống nhau ở tất cả các lô); mỗi giai đoạn của từng vụ ít nhất một dòng; phần còn lại là bón phân, vài công việc chăm sóc chính; tưới nước tối đa 2 dòng. Nhật ký sâu bệnh và phân thuốc ghi đúng các dòng đó. Hồ sơ ISPM 6 và nhật ký ra vào luôn ghi đủ mọi lần kiểm tra bẫy, điều tra định kỳ; bảng trong phiếu khảo sát 06 tổng hợp từ đúng các dòng của nhật ký lô.${SLx.thin ? ` Khoảng ghi chép dài nên đã lược ${SLx.thin} lượt phun phòng (lược giống nhau ở mọi lô) để không vượt ${NK_GON.max} dòng.` : ""}`)
           : mode === "so" ? h("p", { class: "muted", style: "margin:6px 0 0" }, `Chỉ bớt dòng ở nhật ký canh tác: luôn giữ mọi lần dùng phân bón, thuốc BVTV, phát hiện sâu bệnh và thu hoạch; mỗi giai đoạn có ít nhất một dòng (vụ này có ${nSt} giai đoạn). Các nhật ký khác ghi đủ.`)
           : h("p", { class: "muted", style: "margin:6px 0 0" }, "Ghi mọi công việc, mọi lần kiểm tra định kỳ trong khoảng ngày đã chọn."),
         SLx.on && SLx.before ? h("div", { class: "msg " + (SLx.over.length ? "warn" : "ok") }, `Nhật ký canh tác: ${SLx.after} dòng (bớt ${SLx.omit.size} trên ${SLx.before}), trung bình ${lpl} dòng/lô, ${SLx.gon ? `từ ${SLx.minLot} đến ${SLx.maxLot} dòng mỗi lô.` : `lô nhiều nhất ${SLx.maxLot} dòng.`}` + (SLx.over.length ? ` ${SLx.over.length} lô vượt ${SLx.gon ? NK_GON.max : r.maxNk} dòng vì số lần phát hiện sâu bệnh, dùng thuốc, thu hoạch bắt buộc phải ghi (VD ${SLx.over.slice(0, 3).map(x => `${x[0]}: ${x[1]}`).join(", ")}).` : "") + (SLx.gon && SLx.minLot < NK_GON.min && SLx.before > NK_GON.min * plan.lots.length ? "" : "")) : null,
