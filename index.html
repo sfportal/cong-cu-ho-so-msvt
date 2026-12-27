@@ -265,7 +265,7 @@ function defaultConfig(xa) {
   ];
   return {
     v: 5, xa, seasonStart: "01/09", lechNgay: 2, canBo: "", minPhi: 15, khoang: [100, 140],
-    monitor: { every: 14, start: 7, vn: "Kiểm tra sâu bệnh định kỳ", cn: "定期病虫害检查" },
+    monitor: { every: 14, start: 7, lure: 56, vn: "Kiểm tra sâu bệnh định kỳ", cn: "定期病虫害检查" },
     survey: { every: 28 },
     spray: { nuoc: 6, binh: 200 },
     spacing: { thuoc: 7, phan: 15, la: 7, thuocLa: 3 },
@@ -985,6 +985,7 @@ function lotsOf(occ, r) {
 }
 function migrateCfg(cfg) {
   if (!cfg.monitor) cfg.monitor = { every: 14, start: 7 };
+  if (!(num(cfg.monitor.lure) > 0)) cfg.monitor.lure = 56;
   if (!cfg.monitor.vn || /ISPM|bẫy/i.test(cfg.monitor.vn)) { cfg.monitor.vn = "Kiểm tra sâu bệnh định kỳ"; cfg.monitor.cn = "定期病虫害检查"; }
   if (!cfg.survey) cfg.survey = { every: 28 };
   if (!cfg.spacing) cfg.spacing = { thuoc: 7, phan: 15, la: 7, thuocLa: 3 };
@@ -1149,6 +1150,7 @@ function buildPlan1(r, cfg, year, span, kp) {
     if (ed.muc) e.mucEd = ed.muc;
     if (ed.obs) e.obs = ed.obs;
     if (ed.fly != null && ed.fly !== "") e.flyEd = Math.max(0, Math.round(num(ed.fly)));
+    if (ed.lure) e.lure = true;
     if (e.kind === "mon") e.entered = !!(ed.obs || e.flyEd != null);
   }
   // template occurrences follow the stage, but a pest only shows up in its usual months: when the back-calculated calendar puts one
@@ -1253,6 +1255,13 @@ function buildPlan1(r, cfg, year, span, kp) {
   return { stages, sStart, sEnd, lots, events, active: events.filter(e => !e.deleted && !e.into), P, V, year };
 }
 function se(cfg) { return Math.max(1, Math.round(num(cfg.survey.every)) || 30); }
+function lureDays(cfg) { return Math.max(7, Math.round(num(cfg.monitor.lure)) || 56); }
+// frequency as written in the dossier: "about every 2 weeks", not a fixed number of days [vi, cn, en]
+function about(days) {
+  const d = Math.max(1, Math.round(num(days))), w = Math.round(d / 7);
+  return d >= 10 ? [`khoảng ${w} tuần/lần`, `约每${w}周一次`, `about every ${w} week${w > 1 ? "s" : ""}`] : [`khoảng ${d} ngày/lần`, `约每${d}天一次`, `about every ${d} day${d > 1 ? "s" : ""}`];
+}
+const PLAN_TXT = "Dự kiến, chờ xác nhận / 计划，待核实", TBD = "……";
 
 function planIssues(r, cfg, plan, from, to) {
   const out = [];
@@ -1372,7 +1381,7 @@ function makeDoc(ctx, landscape, children) {
       properties: {
         page: {
           size: { width: cmT(21), height: cmT(29.7), orientation: landscape ? D.PageOrientation.LANDSCAPE : D.PageOrientation.PORTRAIT },
-          margin: { top: cmT(1.6), bottom: cmT(1.5), left: cmT(1.6), right: cmT(1.6), header: cmT(1.0), footer: cmT(0.9) },
+          margin: { top: cmT(1.3), bottom: cmT(1.3), left: cmT(1.5), right: cmT(1.5), header: 400, footer: 400 },
           borders: { pageBorderTop: border, pageBorderBottom: border, pageBorderLeft: border, pageBorderRight: border, pageBorders: { display: "allPages", offsetFrom: "page" } },
         },
       },
@@ -1386,7 +1395,7 @@ function cover(ctx, vn, cn, purpose) {
   const out = [];
   for (let i = 0; i < 3; i++) out.push(para("", { after: 6 }));
   if (ctx.draft && !ctx.draftLots) out.push(para("BẢN NHÁP – hồ sơ còn thiếu thông tin bắt buộc (các mục báo đỏ trong công cụ). Không dùng bản này để nộp. / 草稿：仍缺少必填信息，不得提交。", { s: 12, b: true, al: "c", c: "C00000", after: 12 }));
-  if (ctx.draftLots) out.push(para(`BẢN NHÁP – còn ${ctx.draftLots} lô dùng dữ liệu mẫu của quy trình (sâu bệnh, bẫy chưa nhập kết quả kiểm tra thực tế). Không dùng bản này để nộp. / 草稿：部分地块仍为模板数据，不得提交。`, { s: 12, b: true, al: "c", c: "C00000", after: 12 }));
+  if (ctx.draftLots) out.push(para(SKIP_PENDING ? `BẢN NHÁP – còn ${ctx.draftLots} lô có lần kiểm tra chưa nhập kết quả thực tế (ghi là lịch dự kiến). Không dùng bản này để nộp. / 草稿：部分地块检查结果尚未录入，不得提交。` : `BẢN NHÁP – còn ${ctx.draftLots} lô dùng dữ liệu mẫu của quy trình (sâu bệnh, bẫy chưa nhập kết quả kiểm tra thực tế). Không dùng bản này để nộp. / 草稿：部分地块仍为模板数据，不得提交。`, { s: 12, b: true, al: "c", c: "C00000", after: 12 }));
   out.push(para(ctx.org.toUpperCase(), { s: 18, b: true, al: "c", c: GREEN, after: 2 }));
   out.push(para("-----oOo-----", { al: "c", after: 24 }));
   out.push(para(cn, { s: 20, b: true, al: "c", after: 4 }));
@@ -1416,9 +1425,9 @@ function generalInfo(ctx) {
     out.push(new D.Paragraph({ bullet: { level: 0 }, spacing: { after: 20 }, children: [new D.TextRun({ text: vo(k) + ": ", bold: true, size: 21, font: TNR }), new D.TextRun({ text: vo(v), size: 21, font: TNR })] }));
   return out;
 }
-function lotHeader(i, l, extra) {
-  const out = [para(`${i}. Hộ / 农户: ${l.chu}  –  Lô / 地块: ${l.ma}`, { s: 11.5, b: true, before: 10, after: 2 })];
-  if (l.draftMark) out.push(para("Bản nháp: lô này chưa nhập đủ kết quả kiểm tra sâu bệnh, bẫy thực tế; các dòng sâu bệnh là kế hoạch theo quy trình mẫu. / 草稿：本地块病虫害数据为模板。", { s: 9, i: true, c: "C00000", after: 2 }));
+function lotHeader(i, l, extra, name) {
+  const out = [para(`${i}. Hộ / 农户: ${l.chu}  –  Lô / 地块: ${name || l.ma}`, { s: 11.5, b: true, before: 10, after: 2 })];
+  if (l.draftMark) out.push(para(SKIP_PENDING ? "Bản nháp: lô này còn lần kiểm tra chưa nhập kết quả thực tế; hồ sơ ISPM 6 ghi các lần đó là lịch dự kiến, để trống kết quả. / 草稿：本地块部分检查尚未录入实际结果，ISPM 6记录中按计划列出，结果留空。" : "Bản nháp: lô này chưa nhập đủ kết quả kiểm tra sâu bệnh, bẫy thực tế; các dòng sâu bệnh là kế hoạch theo quy trình mẫu. / 草稿：本地块病虫害数据为模板。", { s: 9, i: true, c: "C00000", after: 2 }));
   if (extra) out.push(para(`Diện tích / 面积: ${String(l.dienTich).replace(".", ",")} ha   |   GPS: ${l.toaDo || "–"}   |   Giống / 品种: ${l.giong || "–"}   |   Số cây / 株数: ${l.soCay}   |   Sản lượng dự kiến / 预计产量: ${l.slDk || "–"} tấn/吨`, { s: 9.5, after: 4 }));
   return out;
 }
@@ -1552,6 +1561,9 @@ let FORCE_DRAFT = false; // set while exporting when required (red) items are st
 // official files: past periodic checks with no result entered are left out (no template pests are written as results); drafts still show the plan
 let SKIP_PENDING = false;
 const pendSkip = e => SKIP_PENDING && ((e.kind === "mon" && !e.entered && e.d <= todayDn()) || (e.kind === "pest" && !e.into));
+// a periodic check written as planned in ISPM 6 (04) and counted "theo lịch" in 06: no result entered (a draft shows the process template's pests instead)
+const monPend = e => e.kind === "mon" && !e.entered && (SKIP_PENDING || !(e.found || []).length);
+const isSurvey = e => monPend(e) ? e.sched : e.survey;
 function buildDocs(r, cfg, plan, from, to) {
   const ev = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd && !pendSkip(e));
   const lots = plan.lots;
@@ -1565,11 +1577,17 @@ function buildDocs(r, cfg, plan, from, to) {
     tinhShort: (r.info.tinh || "").replace(/^Tỉnh\s+|^Thành phố\s+/i, "") || "………",
   };
   const SL = slimFor(r, plan, from, to);
-  const evK = SL.gon ? ev.filter(e => !SL.omit.has(e)) : ev; // compact: 02, 03 follow exactly the rows kept in 01
+  // the logs 01, 02, 03 and 05 leave out checks that found nothing and used nothing: every trap check, 5-point survey and lure change is in the ISPM 6 record (04)
+  const chkOnly = e => e.kind === "mon" && !e.pests.length && !e.prods.length;
+  const evK = SL.gon ? ev.filter(e => !SL.omit.has(e)) : SL.on ? ev : ev.filter(e => !chkOnly(e)); // compact: 02, 03 follow exactly the rows kept in 01
+  const nkDrop = !SL.on && ev.some(chkOnly);
   const byLot = k => evK.filter(e => e.lot === k);
-  // monitoring (04) and the entry log (05) always carry every periodic check, so the frequency on file matches the stated one
-  const byLotMon = k => ev.filter(e => e.lot === k && (e.kind === "mon" || !SL.omit.has(e)));
-  const draftLots = new Set(ev.filter(e => e.kind === "mon" && !e.entered && e.d <= todayDn()).map(e => e.lot));
+  const nkRows = k => byLot(k).filter(e => !SL.omit.has(e));   // rows of 01; the entry log 05 has the same visits
+  // ISPM 6 (04) carries every scheduled check of the period in every mode; a check with no result entered is written as planned with the results left blank
+  const evAll = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd);
+  const monsOf = k => evAll.filter(e => e.lot === k && e.kind === "mon");
+  const pend = monPend;
+  const draftLots = new Set(evAll.filter(e => e.kind === "mon" && !e.entered && e.d <= todayDn()).map(e => e.lot));
   ctx.draftLots = draftLots.size; ctx.draft = draftLots.size || (FORCE_DRAFT ? 1 : 0);
   lots.forEach(l => { l.draftMark = draftLots.has(l.k); });
   const files = [];
@@ -1583,12 +1601,13 @@ function buildDocs(r, cfg, plan, from, to) {
       para("Nhật ký canh tác là nhật ký gốc; nhật ký sâu bệnh, nhật ký sử dụng phân thuốc, hồ sơ ISPM 6 và nhật ký ra vào được lập từ cùng các công việc này. / 本记录为主记录，病虫害记录、肥药使用记录、ISPM 6记录及出入记录均依据相同作业编制。", { s: 9.5, i: true })];
     const H = [["STT", "序号"], ["Ngày", "日期"], ["Giai đoạn sinh trưởng", "生长阶段"], ["Nội dung công việc", "作业内容"], ["SVGH phát hiện", "发现的有害生物"], ["Biện pháp xử lý", "处理措施"],
       ["Tên phân bón / thuốc BVTV", "肥料/农药名称"], ["Hoạt chất", "有效成分"], ["Liều lượng", "用量"], ["Cách ly (ngày)", "安全间隔期(天)"], ["Người thực hiện", "执行人"], ["Ghi chú", "备注"]];
-    const W = [0.8, 1.7, 1.9, 3.9, 2.6, 3.4, 2.1, 1.9, 1.9, 1.1, 1.8, 3.2];
-    if (SL.on && SL.omit.size && !SL.gon) ch.push(para("Nhật ký ghi các công việc chính của từng giai đoạn: mọi lần sử dụng phân bón, thuốc BVTV, phát hiện sinh vật gây hại và thu hoạch được ghi đầy đủ; các lần kiểm tra định kỳ ghi đầy đủ trong hồ sơ giám sát ISPM 6. / 本记录记载各生长阶段的主要作业：所有肥料、农药使用、有害生物发现及采收均完整记录；定期检查详见ISPM 6监测记录。", { s: 9, i: true, after: 4 }));
-    if (SL.gon) ch.push(para(`Bản thu gọn: mỗi lô ghi các công việc chính của từng giai đoạn gồm ${SL.thin ? "các lần" : "mọi lần"} sử dụng thuốc BVTV, mọi lần phát hiện và xử lý sinh vật gây hại, thu hoạch và các lần bón phân, chăm sóc chính; nhật ký sâu bệnh và nhật ký phân thuốc ghi đúng các dòng này. Toàn bộ các lần kiểm tra bẫy, điều tra định kỳ ghi trong hồ sơ giám sát ISPM 6 và nhật ký ra vào. / 精简版：每个地块记录各阶段主要作业，包括${SL.thin ? "" : "全部"}农药使用、全部有害生物发现与处理、采收及主要施肥和管理作业；病虫害记录和肥药记录与本记录一致。全部诱捕器检查和定期调查记入ISPM 6监测记录及出入记录。`, { s: 9.5, i: true, after: 6 }));
+    const W = [450, 900, 1100, 2000, 1750, 2700, 1350, 1300, 1150, 650, 950, 1500].map(x => x / 567);
+    if ((SL.on && SL.omit.size) || nkDrop) ch.push(para(SL.gon
+      ? `Nhật ký ghi các công việc chính của từng giai đoạn: ${SL.thin ? "các lần sử dụng thuốc BVTV chính" : "mọi lần sử dụng thuốc BVTV"}, mọi lần phát hiện sinh vật gây hại và thu hoạch được ghi đầy đủ; các lần kiểm tra bẫy, điều tra 5 điểm và thay mồi ghi tại hồ sơ giám sát ISPM 6. / 本记录记载各生长阶段的主要作业：${SL.thin ? "主要" : "所有"}农药使用、所有有害生物发现及采收均完整记录；诱捕器检查、五点调查及诱芯更换见ISPM 6监测记录。`
+      : "Nhật ký ghi các công việc chính của từng giai đoạn: mọi lần sử dụng phân bón, thuốc BVTV, phát hiện sinh vật gây hại và thu hoạch được ghi đầy đủ; các lần kiểm tra bẫy, điều tra 5 điểm và thay mồi ghi tại hồ sơ giám sát ISPM 6. / 本记录记载各生长阶段的主要作业：所有肥料、农药使用、有害生物发现及采收均完整记录；诱捕器检查、五点调查及诱芯更换见ISPM 6监测记录。", { s: 9, i: true, after: 4 }));
     lots.forEach((l, i) => {
       ch.push(...lotHeader(i + 1, l, true));
-      const rows = byLot(l.k).filter(e => !SL.omit.has(e)).map((e, k) => [String(k + 1), fmt(e.d), bi(e.stage.vn, e.stage.cn), bi(e.vn, e.cn),
+      const rows = nkRows(l.k).map((e, k) => [String(k + 1), fmt(e.d), bi(e.stage.vn, e.stage.cn), bi(e.vn, e.cn),
         e.pests.length ? e.pests.map(x => pestLine(x.v, x.muc)) : (e.kind === "task" ? "–" : "Không phát hiện / 未发现"),
         e.pests.length ? e.pests.map(x => x.meas ? `${x.meas[0]} / ${x.meas[1]}` : "") : "–",
         e.prods.length ? e.prods.map(x => x.p.ten) : "–", e.prods.length ? e.prods.map(x => x.p.hoatChat) : "–", e.prods.length ? e.prods.map(x => doseBi(x.dose)) : "–",
@@ -1651,47 +1670,51 @@ function buildDocs(r, cfg, plan, from, to) {
   }
   // 04 ISPM 6
   {
-    const nT = cfg.traps.length, me = Math.round(num(cfg.monitor.every)) || 14;
+    const nT = cfg.traps.length, me = Math.round(num(cfg.monitor.every)) || 14, fM = about(me), fL = about(lureDays(cfg)), fS = about(se(cfg));
     const ch = [...cover(ctx, "ISPM 6 – HỒ SƠ GIÁM SÁT SINH VẬT GÂY HẠI", "按ISPM 6有害生物监测记录"), ...generalInfo(ctx),
       para("II. ĐỐI TƯỢNG VÀ PHƯƠNG PHÁP GIÁM SÁT / 监测对象及方法", { s: 12, b: true, c: GREEN, before: 8 })];
     const trapNames = cfg.traps.map(t => t.vn).join(", "), trapCn = cfg.traps.map(t => t.cn).join("、");
     const fly = cfg.pests.find(p => p.trap);
+    const flyCodes = cfg.traps.map((t, n) => t.fly ? `B${n + 1}` : "").filter(Boolean), allCodes = cfg.traps.map((t, n) => `B${n + 1}`);
     [[`1. ${fly ? `${fly.vn} (${fly.sci})` : "Ruồi đục quả"} – giám sát bằng bẫy / ${fly ? fly.cn : "果实蝇"} – 诱捕器监测:`, true],
       [`• Mỗi lô bố trí ${nT} bẫy (${trapNames}) tại các góc lô, treo cao khoảng 1,5 m; tọa độ bẫy ghi theo tọa độ GPS của lô. / 每个地块在地角设置${nT}个诱捕器（${trapCn}），悬挂高度约1.5米；诱捕器坐标采用地块GPS坐标。`, false],
-      [`• Kiểm tra bẫy định kỳ ${me} ngày/lần; thay mồi pheromone định kỳ khoảng 6 tuần/lần và vệ sinh bẫy. / 每${me}天检查一次；约每6周更换诱芯并清洁诱捕器。`, false],
-      [`2. Sinh vật gây hại khác – điều tra 5 điểm chéo góc, mỗi điểm 2 cây, mỗi cây 4 hướng, khoảng ${se(cfg)} ngày/lần cùng ngày kiểm tra định kỳ và khi phát hiện sinh vật gây hại / 其他有害生物 – 五点对角线取样，每点2株，每株4个方位，约每${se(cfg)}天一次，与定期检查同日进行，发现有害生物时加测。`, true],
+      [`• Kiểm tra bẫy ${fM[0]}; thay mồi pheromone ${fL[0]} hoặc theo nhãn mồi, kèm vệ sinh bẫy. / ${fM[1].replace(/一次$/, "检查一次")}；${fL[1].replace(/一次$/, "")}或按诱芯标签更换诱芯并清洁诱捕器。`, false],
+      [`2. Sinh vật gây hại khác – điều tra 5 điểm chéo góc, mỗi điểm 2 cây, mỗi cây 4 hướng, ${fS[0]}, cùng ngày kiểm tra định kỳ và khi phát hiện sinh vật gây hại / 其他有害生物 – 五点对角线取样，每点2株，每株4个方位，${fS[1]}，与定期检查同日进行，发现有害生物时加测。`, true],
       ["• Các loài rệp sáp thuộc đối tượng kiểm dịch: Dysmicoccus neobrevipes, Planococcus minor, Planococcus lilacinus, Pseudococcus jackbeardsleyi, Exallomochlus hispidus. / 检疫性粉蚧种类如上。", false],
       ["• Phân cấp mật độ / 密度分级:  không phát hiện (–) · 1–10 con (+) · 11–20 con (++) · >20 con (+++).", false],
-      [SL.gon ? "3. Hồ sơ này ghi toàn bộ các lần kiểm tra bẫy và điều tra 5 điểm; nhật ký canh tác (bản thu gọn) chỉ ghi lại các lần kiểm tra có phát hiện sinh vật gây hại. Sinh vật gây hại phát hiện được ghi trong nhật ký sâu bệnh. / 本记录载明全部诱捕器检查及五点调查；农事操作记录（精简版）仅记载发现有害生物的检查。发现的有害生物记入病虫害记录。" : "3. Mỗi lần kiểm tra bẫy và điều tra 5 điểm ứng với dòng “Kiểm tra sâu bệnh định kỳ” cùng ngày trong nhật ký canh tác; sinh vật gây hại phát hiện được ghi trong nhật ký sâu bệnh. / 每次诱捕器检查及五点调查对应农事操作记录中同日的“定期病虫害检查”；发现的有害生物记入病虫害记录。", true]].forEach(([t, b]) => ch.push(para(t, { s: 10, b, after: 2 })));
+      ["3. Danh sách bẫy, kết quả kiểm tra bẫy, điều tra 5 điểm và thay mồi ghi tại mục III dưới đây; sinh vật gây hại phát hiện được ghi trong nhật ký sâu bệnh. / 诱捕器清单、检查结果、五点调查及诱芯更换见下文第三部分；发现的有害生物记入病虫害记录。", true]].forEach(([t, b]) => ch.push(para(t, { s: b ? 10.5 : 10, b, after: 2 })));
     ch.push(para("III. KẾT QUẢ GIÁM SÁT THEO LÔ / 各地块监测结果", { s: 12, b: true, c: GREEN, before: 8 }));
+    const W7 = [1, 2, 6.2, 2, 3.4, 5.6, 3.2];
     lots.forEach((l, i) => {
-      ch.push(...lotHeader(i + 1, l, true));
-      const traps = cfg.traps.map((t, n) => ({ ...t, code: `${l.trapBase}-B${n + 1}` }));
+      // each lot is named by the household and its number in this dossier (same numbering as the questionnaire 06), not by the system lot code
+      ch.push(...lotHeader(i + 1, l, true, `Lô số ${i + 1}`));
+      const traps = cfg.traps.map((t, n) => ({ ...t, code: `B${n + 1}` }));
       ch.push(para("1. Danh sách bẫy / 诱捕器清单", { s: 10.5, b: true, after: 2 }));
       ch.push(tbl([["STT", "序号"], ["Mã bẫy", "诱捕器编号"], ["Loại bẫy", "诱捕器类型"], ["Vị trí đặt", "放置位置"], ["Tọa độ GPS", "坐标"], ["Ghi chú", "备注"]],
-        traps.map((t, k) => [String(k + 1), t.code, bi(t.vn, t.cn), bi(t.pos, t.posCn), l.toaDo || "–", "Tọa độ GPS của lô; treo cao 1,5 m / 采用地块坐标；悬挂高度1.5米"]), [1, 2.8, 5, 4, 4.5, 5], 8.5, [0, 1]));
+        traps.map((t, k) => [String(k + 1), t.code, bi(t.vn, t.cn), bi(t.pos, t.posCn), l.toaDo || "–", "Tọa độ GPS của lô; treo cao 1,5 m / 采用地块坐标；悬挂高度1.5米"]), [1, 2.8, 5, 4, 4.5, 5], 8, [0, 1]));
       ch.push(para("2. Kiểm tra bẫy / 诱捕器检查记录", { s: 10.5, b: true, before: 6, after: 2 }));
-      const rows = []; let k = 0, prevD = -Infinity, lureD = null;
-      const lotEv = byLotMon(l.k);
-      for (const e of lotEv.filter(e => e.kind === "mon")) {
-        const ns = traps.map(t => t.fly ? (e.fly == null ? "" : String(e.fly)) : "–"); k++;
-        // bẫy dính vàng/xanh: ghi các loài rầy, bọ trĩ đã ghi nhận ở lô trong kỳ kiểm tra này (lấy từ nhật ký, không tự thêm)
+      const rows = []; let k = 0, prevD = -Infinity;
+      const mons = monsOf(l.k), lotEv = ev.filter(e => e.lot === l.k);
+      for (const e of mons) {
+        k++;
+        if (pend(e)) { prevD = e.d; rows.push([String(k), fmt(e.d), allCodes.join(", "), TBD, TBD, PLAN_TXT, TBD]); continue; }
+        const ns = e.fly == null ? TBD : flyCodes.length ? flyCodes.map(c => `${c}: ${e.fly}`) : String(e.fly);
+        // sticky traps: the leafhoppers, thrips recorded on the lot since the last check (taken from the logs, nothing added)
         const caught = new Map();
         if (traps.some(t => !t.fly)) for (const x of lotEv) if (x.d > prevD && x.d <= e.d) for (const f of (x.found || []))
           if (/rầy|bọ trĩ/i.test(f.v.vn) && !caught.has(f.v.id)) caught.set(f.v.id, f);
         prevD = e.d;
         const other = caught.size ? [[...caught.values()].map(f => `${f.v.vn} ${(MUC_M[f.muc] || MUC[0])[2]}`).join("; "), [...caught.values()].map(f => `${f.v.cn} ${(MUC_M[f.muc] || MUC[0])[2]}`).join("；")] : "–";
-        // pheromone lure replaced about every 6 weeks (the stated schedule): noted on the check where it falls due
-        if (lureD == null) lureD = e.d; const lure = e.fly != null && e.d - lureD >= 40 && traps.some(t => t.fly); if (lure || e.fly > 0) lureD = e.d;
-        rows.push([String(k), fmt(e.d), traps.map(t => `${t.code}: ${t.vn}`), ns, other,
-          e.fly == null ? "" : e.fly > 0 ? ["Phát hiện ruồi đục quả: thay mồi, vệ sinh khu vực, báo cán bộ BVTV", "发现果实蝇：更换诱芯，清洁周边，报告植保人员"] : lure ? ["Không phát hiện ruồi đục quả; thay mồi pheromone định kỳ, vệ sinh bẫy", "未发现果实蝇；定期更换诱芯并清洁诱捕器"] : ["Không phát hiện ruồi đục quả, bẫy hoạt động bình thường", "未发现果实蝇，诱捕器正常"], e.person]);
+        rows.push([String(k), fmt(e.d), allCodes.join(", "), ns, other,
+          e.fly == null ? PLAN_TXT : e.fly > 0 ? ["Phát hiện ruồi đục quả: thay mồi, vệ sinh khu vực, báo cán bộ BVTV", "发现果实蝇：更换诱芯，清洁周边，报告植保人员"] : e.lure ? ["Không phát hiện ruồi đục quả; thay mồi pheromone, vệ sinh bẫy", "未发现果实蝇；更换诱芯并清洁诱捕器"] : ["Không phát hiện ruồi đục quả, bẫy hoạt động bình thường", "未发现果实蝇，诱捕器正常"], e.person]);
       }
       ch.push(rows.length ? tbl([["STT", "序号"], ["Ngày kiểm tra", "检查日期"], ["Mã – loại bẫy", "诱捕器"], ["Số ruồi đục quả", "果实蝇数量"], ["Sinh vật khác bắt được", "其他捕获生物"], ["Biện pháp xử lý", "处理措施"], ["Người điều tra", "调查人"]],
-        rows, [1, 2, 6.2, 2, 3.4, 5.6, 3.2], 8, [0, 1, 3, 4]) : para("Không có lần kiểm tra bẫy trong khoảng thời gian này / 本期间无诱捕器检查记录", { s: 9.5, i: true }));
+        rows, W7, 8, [0, 1, 3, 4]) : para("Không có lần kiểm tra bẫy trong khoảng thời gian này / 本期间无诱捕器检查记录", { s: 9.5, i: true }));
       ch.push(para("3. Điều tra 5 điểm chéo góc / 五点对角线调查", { s: 10.5, b: true, before: 6, after: 2 }));
       const sr = []; k = 0;
       const PTS = ["Đ1", "Đ2", "Đ3", "Đ4", "Đ5"];
-      for (const e of byLotMon(l.k).filter(e => e.survey)) {
+      for (const e of mons.filter(isSurvey)) {
+        if (pend(e)) { sr.push([String(++k), fmt(e.d), "Đ1 – Đ5", TBD, TBD, TBD, PLAN_TXT, TBD]); continue; }
         const hitPts = new Set();
         for (const f of e.found) {
           const pts = POINTS[f.muc] || POINTS["Thấp"]; pts.forEach(p => hitPts.add(p));
@@ -1702,6 +1725,23 @@ function buildDocs(r, cfg, plan, from, to) {
       }
       ch.push(sr.length ? tbl([["STT", "序号"], ["Ngày điều tra", "调查日期"], ["Điểm", "调查点"], ["Loài sinh vật", "有害生物种类"], ["Tên khoa học", "学名"], ["Mật độ", "密度"], ["Biện pháp", "处理措施"], ["Người điều tra", "调查人"]],
         sr, [1, 2, 1.8, 4.4, 3.8, 1.4, 6, 3], 8, [0, 1, 2, 5]) : para("Không có đợt điều tra 5 điểm trong khoảng thời gian này / 本期间无五点调查记录", { s: 9.5, i: true }));
+      // 4. lure replacement and trap cleaning: planned about every N weeks on a check day of the schedule; the actual day comes only from a check marked "thay mồi"
+      if (flyCodes.length) {
+        ch.push(para("4. Thay mồi pheromone và vệ sinh bẫy / 更换诱芯及清洁诱捕器", { s: 10.5, b: true, before: 6, after: 2 }));
+        const step = Math.max(1, Math.round(lureDays(cfg) / me)), win = Math.round(step * me / 2);
+        const job = [`Thay mồi pheromone bẫy ${flyCodes.join(", ")}; vệ sinh bẫy ${allCodes.join(", ")}`, `更换${flyCodes.join("、")}诱芯；清洁${allCodes.join("、")}诱捕器`];
+        const done = mons.filter(e => e.lure), used = new Set(), lr = [];
+        for (let j = step; j < mons.length; j += step) {
+          const p = mons[j], a = done.filter(x => !used.has(x) && Math.abs(x.d - p.d) <= win).sort((x, y) => Math.abs(x.d - p.d) - Math.abs(y.d - p.d))[0];
+          if (a) used.add(a);
+          lr.push({ d: p.d, plan: fmt(p.d), a });
+        }
+        for (const a of done) if (!used.has(a)) lr.push({ d: a.d, plan: "–", a });
+        lr.sort((x, y) => x.d - y.d);
+        ch.push(lr.length ? tbl([["STT", "序号"], ["Ngày dự kiến", "计划日期"], ["Nội dung công việc", "作业内容"], ["Ngày làm thực tế", "实际日期"], ["Loại mồi", "诱芯类型"], ["Bằng chứng, ghi chú", "凭证、备注"], ["Người thực hiện", "执行人"]],
+          lr.map((x, n) => [String(n + 1), x.plan, job, x.a ? fmt(x.a.d) : TBD, TBD, x.a ? TBD : PLAN_TXT, x.a ? x.a.person : TBD]), W7, 8, [0, 1, 3])
+          : para("Không có lần thay mồi trong khoảng thời gian này / 本期间无诱芯更换记录", { s: 9.5, i: true }));
+      }
     });
     ch.push(...signatures(ctx));
     files.push([`04_Ho_so_ISPM6_giam_sat_SVGH_${tag}.docx`, makeDoc(ctx, true, ch)]);
@@ -1711,13 +1751,13 @@ function buildDocs(r, cfg, plan, from, to) {
     const ch = [...cover(ctx, "HỒ SƠ GIÁM SÁT HÀNG NGÀY RA VÀO VÙNG TRỒNG", "种植区人员出入每日监测记录",
       ["Sổ nhật ký dùng để theo dõi, kiểm soát người và phương tiện ra/vào vùng trồng sầu riêng nhằm hạn chế nguy cơ lây lan dịch bệnh, đảm bảo an ninh và phục vụ truy xuất nguồn gốc khi cần thiết.", "日志用于追踪和控制人员和车辆进出榴莲种植区，以最大限度地降低病害传播风险，确保安全，并在必要时便于追溯。"]),
       ...generalInfo(ctx), para("II. NHẬT KÝ RA – VÀO VÙNG TRỒNG / 种植区出入记录", { s: 12, b: true, c: GREEN, before: 8 }),
-      para("Ghi chép mỗi lần ra hoặc vào vùng trồng, kể cả chủ vườn; ghi theo ngày, mỗi người một dòng. / 每次进出种植区均需记录，包括园主；按日期记录，每人一行。", { s: 9.5, i: true })];
+      para("Ghi chép mỗi lần ra hoặc vào vùng trồng, kể cả chủ vườn; ghi theo ngày, mỗi người một dòng. Các lượt vào vườn chỉ để kiểm tra bẫy hoặc điều tra 5 điểm ghi tại hồ sơ giám sát ISPM 6. / 每次进出种植区均需记录，包括园主；按日期记录，每人一行。仅为检查诱捕器或五点调查的入园记录见ISPM 6监测记录。", { s: 9.5, i: true })];
     const H = [["STT", "序号"], ["Ngày", "日期"], ["Họ tên", "姓名"], ["Nội dung hoạt động", "活动内容"], ["Khử trùng", "消毒"], ["Ký", "签名"]];
     const W = [0.8, 1.9, 2.8, 8.4, 1.6, 1.6];
     lots.forEach((l, i) => {
       ch.push(...lotHeader(i + 1, l, false));
       const vis = new Map();
-      for (const e of byLotMon(l.k)) {
+      for (const e of nkRows(l.k)) {
         const key = e.d + "|" + e.person; if (!vis.has(key)) vis.set(key, { d: e.d, person: e.person, acts: [] });
         const a = vis.get(key).acts; if (!a.some(x => x[0] === e.vn)) a.push([e.vn, e.cn]);
       }
@@ -1729,6 +1769,70 @@ function buildDocs(r, cfg, plan, from, to) {
   }
   return { files, tag, count: ev.length };
 }
+
+// ---- print layout of the exported files (same rules as the checked Bình Định set): Times New Roman, Chinese in SimSun,
+// every table as wide as the text area, compact font sizes, a heading stays on the page of the table it introduces
+async function printFmt(blob, n) {
+  const z = await JSZip.loadAsync(blob), W = W_NS;
+  const files = Object.keys(z.files).filter(f => /^word\/(document|styles|numbering|header\d*|footer\d*)\.xml$/.test(f));
+  for (const f of files) {
+    const doc = new DOMParser().parseFromString(await z.file(f).async("string"), "application/xml");
+    const all = (el, name) => [...el.getElementsByTagNameNS(W, name)], kid = (el, name) => [...el.children].find(c => c.namespaceURI === W && c.localName === name);
+    const mk = name => doc.createElementNS(W, "w:" + name), set = (el, k, v) => el.setAttributeNS(W, "w:" + k, v), get = (el, k) => el.getAttributeNS(W, k);
+    const after = (parent, el, prev) => { const p = prev && kid(parent, prev); if (p) p.after(el); else parent.prepend(el); };
+    const fonts = rf => { for (const a of [...rf.attributes]) rf.removeAttributeNode(a); for (const k of ["ascii", "hAnsi", "cs"]) set(rf, k, "Times New Roman"); set(rf, "eastAsia", "SimSun"); };
+    if (f === "word/document.xml") {
+      const body = all(doc, "body")[0];
+      const sp = all(body, "sectPr").pop(), pg = sp && kid(sp, "pgSz"), mar = sp && kid(sp, "pgMar");
+      const tw = pg && mar ? +get(pg, "w") - +get(mar, "left") - +get(mar, "right") : 0;
+      for (const r of all(body, "r")) {
+        let pr = kid(r, "rPr"); if (!pr) { pr = mk("rPr"); r.prepend(pr); }
+        if (!kid(pr, "rFonts")) after(pr, mk("rFonts"), "rStyle");
+        let inT = false; for (let a = r.parentNode; a && a !== body; a = a.parentNode) if (a.localName === "tbl") { inT = true; break; }
+        for (const t of ["sz", "szCs"]) {
+          const e = kid(pr, t); if (!e) continue;
+          let v = Math.round(num(get(e, "val")));
+          if (inT) v = n !== "06" && v <= 18 ? (n === "01" || n === "03" ? 15 : 16) : v <= 17 ? 16 : Math.min(v, 18);
+          else if (v >= 19 && v <= 21) v = 19; else if (v >= 22 && v <= 24) v = 22;
+          set(e, "val", String(v));
+        }
+      }
+      if (tw > 0) for (const t of all(body, "tbl")) {
+        const pr = kid(t, "tblPr"); if (!pr) continue;
+        for (const k of ["tblInd", "jc"]) for (const e of [...pr.children].filter(c => c.localName === k)) e.remove();
+        let w = kid(pr, "tblW"); if (!w) { w = mk("tblW"); after(pr, w, "tblStyle"); }
+        set(w, "w", String(tw)); set(w, "type", "dxa");
+        const jc = mk("jc"); set(jc, "val", "center"); w.after(jc);
+        const g = kid(t, "tblGrid"); if (!g) continue;
+        const cols = [...g.children].filter(c => c.localName === "gridCol"), o = cols.map(c => num(get(c, "w")) || 1), s = o.reduce((a, b) => a + b, 0);
+        const nw = o.map(x => Math.round(x * tw / s)); nw[nw.length - 1] += tw - nw.reduce((a, b) => a + b, 0);
+        cols.forEach((c, i) => set(c, "w", String(nw[i])));
+        for (const tr of [...t.children].filter(c => c.localName === "tr")) {
+          let i = 0;
+          for (const tc of [...tr.children].filter(c => c.localName === "tc")) {
+            let p = kid(tc, "tcPr"); if (!p) { p = mk("tcPr"); tc.prepend(p); }
+            const gs = kid(p, "gridSpan"), m = gs ? Math.max(1, Math.round(num(get(gs, "val")))) : 1;
+            for (const e of [...p.children].filter(c => c.localName === "tcW")) e.remove();
+            const cw = mk("tcW"); set(cw, "w", String(nw.slice(i, i + m).reduce((a, b) => a + b, 0))); set(cw, "type", "dxa"); after(p, cw, "cnfStyle"); i += m;
+          }
+        }
+      }
+      for (const p of [...body.children].filter(c => c.localName === "p")) {
+        const tx = all(p, "t").map(x => x.textContent).join("").trim(), nx = p.nextElementSibling;
+        if (!tx || !nx || tx.length >= 260 || !(nx.localName === "tbl" || /Hộ \/ 农户|Diện tích \/ 面积|^\d+\. Hộ:|^Diện tích:/.test(tx))) continue;
+        let pp = kid(p, "pPr"); if (!pp) { pp = mk("pPr"); p.prepend(pp); }
+        if (!kid(pp, "keepNext")) after(pp, mk("keepNext"), "pStyle");
+      }
+    }
+    for (const rf of all(doc, "rFonts")) fonts(rf);
+    let x = new XMLSerializer().serializeToString(doc);
+    if (!x.startsWith("<?xml")) x = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + x;
+    z.file(f, x);
+  }
+  return z.generateAsync({ type: "blob", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+}
+// a finished file of the dossier: Word document laid out for printing
+async function docBlob(name, doc) { return printFmt(await D.Packer.toBlob(doc), String(name).slice(0, 2)); }
 
 /* ============================================================ 06 questionnaire of plantation (种植场调查表) – structure of the approved GACC dossiers */
 const CHINA_MEALY = [
@@ -1909,15 +2013,21 @@ function qAuto(r, cfg, plan, from, to) {
   const me = Math.round(num(cfg.monitor.every)) || 14, sv = se(cfg);
   const tn = cfg.traps.map(t => t.vn).join(", "), tc = cfg.traps.map(t => t.cn).join("、");
   const flyT = cfg.traps.filter(t => t.fly).length;
-  A.phuongPhap = [`Ruồi đục quả: bẫy pheromone ${flyT} bẫy/lô, kiểm tra ${me} ngày/lần, thay mồi định kỳ. Rệp sáp và sinh vật gây hại khác: điều tra 5 điểm chéo góc (mỗi điểm 2 cây, mỗi cây 4 hướng) trên thân, lá, hoa, trái khoảng ${sv} ngày/lần và khi phát hiện; mỗi lô đặt ${cfg.traps.length} bẫy (${tn}). Kết quả ghi vào nhật ký sâu bệnh và hồ sơ ISPM 6.`,
-    `果实蝇：每地块设${flyT}个性诱捕器，每${me}天检查一次，定期更换诱芯。粉蚧及其他有害生物：约每${sv}天及发现时采用五点对角线取样（每点2株，每株4个方位）检查树干、叶、花、果；每地块设${cfg.traps.length}个诱捕器（${tc}）。结果记入病虫害记录及ISPM 6记录。`,
-    `Fruit fly: ${flyT} pheromone trap(s) per lot, checked every ${me} days, lures replaced periodically. Mealybugs and other pests: 5-point diagonal sampling (2 trees per point, 4 directions per tree) on trunks, leaves, flowers and fruit about every ${sv} days and whenever pests are found; ${cfg.traps.length} traps per lot. Results are recorded in the pest log and ISPM 6 records.`];
-  const evMon = ev.filter(e => e.kind === "mon");
+  const fM = about(me), fL = about(lureDays(cfg)), fS = about(sv);
+  A.phuongPhap = [`Ruồi đục quả: bẫy pheromone ${flyT} bẫy/lô, kiểm tra ${fM[0]}, thay mồi ${fL[0]} hoặc theo nhãn mồi. Rệp sáp và sinh vật gây hại khác: điều tra 5 điểm chéo góc (mỗi điểm 2 cây, mỗi cây 4 hướng) trên thân, lá, hoa, trái ${fS[0]} và khi phát hiện; mỗi lô đặt ${cfg.traps.length} bẫy (${tn}). Kết quả ghi vào nhật ký sâu bệnh và hồ sơ ISPM 6.`,
+    `果实蝇：每地块设${flyT}个性诱捕器，${fM[1].replace(/一次$/, "检查一次")}，${fL[1].replace(/一次$/, "")}或按标签更换诱芯。粉蚧及其他有害生物：${fS[1].replace(/一次$/, "")}及发现时采用五点对角线取样（每点2株，每株4个方位）检查树干、叶、花、果；每地块设${cfg.traps.length}个诱捕器（${tc}）。结果记入病虫害记录及ISPM 6记录。`,
+    `Fruit fly: ${flyT} pheromone trap(s) per lot, checked ${fM[2]}, lures replaced ${fL[2]} or as per the lure label. Mealybugs and other pests: 5-point diagonal sampling (2 trees per point, 4 directions per tree) on trunks, leaves, flowers and fruit ${fS[2]} and whenever pests are found; ${cfg.traps.length} traps per lot. Results are recorded in the pest log and ISPM 6 records.`];
+  // every scheduled check of the period (as in the ISPM 6 record), entered or not
+  const evMon = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd && e.kind === "mon");
   if (evMon.length) {
-    const a = Math.min(...evMon.map(e => e.d)), b = Math.max(...evMon.map(e => e.d));
-    A.ghiChuGS = [`Số liệu tổng hợp từ nhật ký giám sát định kỳ ${me} ngày/lần từ ngày ${fmt(a)} đến ${fmt(b)}${mons.length < evMon.length ? ` (đã nhập kết quả ${mons.length}/${evMon.length} lượt kiểm tra)` : ""}. Cây có phát hiện sinh vật gây hại được xử lý kịp thời và tuân thủ thời gian cách ly.`,
-      `数据汇总自${fmt(a)}至${fmt(b)}每${me}天一次的定期监测记录。发现有害生物的植株均及时处理并遵守安全间隔期。`,
-      `Data compiled from routine monitoring records every ${me} days from ${fmt(a)} to ${fmt(b)}. Plants found with pests were treated promptly with pre-harvest intervals observed.`];
+    const a = Math.min(...evMon.map(e => e.d)), b = Math.max(...evMon.map(e => e.d)), left = evMon.filter(e => !e.entered).length;
+    A.ghiChuGS = left
+      ? [`Bản nháp: lịch giám sát ${fM[0]} từ ngày ${fmt(a)} đến ${fmt(b)}, ${evMon.length} lần kiểm tra của ${lots.length} lô (đã nhập kết quả ${evMon.length - left} lần); điền kết quả và số lần thực tế sau khi xác nhận.`,
+        `草稿：${fmt(a)}至${fmt(b)}${fM[1]}的监测计划，${lots.length}个地块共${evMon.length}次检查（已录入${evMon.length - left}次）；核实后填写实际次数和结果。`,
+        `Draft: monitoring schedule ${fM[2]} from ${fmt(a)} to ${fmt(b)}, ${evMon.length} checks on ${lots.length} lots (${evMon.length - left} with results entered); actual numbers and results to be filled in after confirmation.`]
+      : [`Số liệu tổng hợp từ nhật ký giám sát định kỳ ${fM[0]} từ ngày ${fmt(a)} đến ${fmt(b)}. Cây có phát hiện sinh vật gây hại được xử lý kịp thời và tuân thủ thời gian cách ly.`,
+        `数据汇总自${fmt(a)}至${fmt(b)}${fM[1]}的定期监测记录。发现有害生物的植株均及时处理并遵守安全间隔期。`,
+        `Data compiled from routine monitoring records ${fM[2]} from ${fmt(a)} to ${fmt(b)}. Plants found with pests were treated promptly with pre-harvest intervals observed.`];
   }
   const tasks = cfg.tasks;
   const pick = (re, skip) => [...new Map(tasks.filter(t => re.test(norm(t.vn)) && !(skip && skip.test(norm(t.vn)))).map(t => [norm(t.vn).replace(/ lan \d+.*$/, ""), t])).values()].slice(0, 6);
@@ -1982,20 +2092,24 @@ function qGet(r, A, k, l2 = "cn") {
 }
 // monitoring and pesticide tables from the logs
 function qTables(r, cfg, plan, from, to) {
-  const ev = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd && !pendSkip(e));
-  const mons = ev.filter(e => e.kind === "mon" && e.entered), allMons = ev.filter(e => e.kind === "mon");
-  const nLot = plan.lots.length;
+  // counts as in the ISPM 6 record: every scheduled check of the period; fruit fly = trap checks, mealybugs = 5-point surveys
+  const allMons = plan.active.filter(e => e.d >= from && e.d <= to && e.d >= plan.sStart && e.d <= plan.sEnd && e.kind === "mon");
+  const mons = allMons.filter(e => e.entered), surveys = allMons.filter(isSurvey), sEnt = surveys.filter(e => e.entered);
+  const nLot = plan.lots.length, wait = allMons.length > mons.length;
   const rows = [];
   const flyTraps = cfg.traps.filter(t => t.fly).length;
   const lastD = a => a.length ? fmt(Math.max(...a.map(e => e.d))) : "–";
+  const WAIT = "Chờ xác nhận / 待核实", sch = (v, all) => [v, "(theo lịch)"];
   for (const v of cfg.pests.filter(p => p.trap)) {
     const tot = mons.reduce((a, e) => a + (e.fly || 0), 0), hit = mons.filter(e => e.fly > 0);
-    rows.push({ name: [`${v.vn} (${v.sci})`, `${v.cn}（${v.sci}）`, `Fruit fly (${v.sci})`], bay: String(flyTraps * nLot), bat: mons.length ? String(tot) : "", lan: String(mons.length), ph: mons.length ? (tot > 0 ? "Có" : "Không") : "", last: mons.length ? (hit.length ? lastD(hit) : lastD(mons)) : "" });
+    rows.push(wait ? { name: [`${v.vn} (${v.sci})`, `${v.cn}（${v.sci}）`, `Fruit fly (${v.sci})`], bay: String(flyTraps * nLot), bat: TBD, lan: sch(String(allMons.length)), ph: WAIT, last: sch(lastD(allMons)) }
+      : { name: [`${v.vn} (${v.sci})`, `${v.cn}（${v.sci}）`, `Fruit fly (${v.sci})`], bay: String(flyTraps * nLot), bat: mons.length ? String(tot) : "", lan: String(mons.length), ph: mons.length ? (tot > 0 ? "Có" : "Không") : "", last: mons.length ? (hit.length ? lastD(hit) : lastD(mons)) : "" });
   }
   for (const [vn, cn, en, sci] of CHINA_MEALY) {
     const pid = cfg.pests.filter(p => norm(p.sci) === norm(sci)).map(p => p.id);
-    const hit = mons.filter(e => e.pests.some(x => pid.includes(x.v.id)));
-    rows.push({ name: [vn, `${cn}（${sci}）`, en], bay: "–", bat: mons.length ? String(hit.length) : "", lan: String(mons.length), ph: mons.length ? (hit.length ? "Có" : "Không") : "", last: mons.length ? (hit.length ? lastD(hit) : lastD(mons)) : "" });
+    const hit = sEnt.filter(e => e.pests.some(x => pid.includes(x.v.id)));
+    rows.push(wait ? { name: [vn, `${cn}（${sci}）`, en], bay: "–", bat: TBD, lan: sch(String(surveys.length)), ph: WAIT, last: sch(lastD(surveys)) }
+      : { name: [vn, `${cn}（${sci}）`, en], bay: "–", bat: sEnt.length ? String(hit.length) : "", lan: String(sEnt.length), ph: sEnt.length ? (hit.length ? "Có" : "Không") : "", last: sEnt.length ? (hit.length ? lastD(hit) : lastD(sEnt)) : "" });
   }
   // pesticide use: one row per date and product, summed over lots (the rows the lot logs carry)
   const g = new Map();
@@ -2011,7 +2125,7 @@ function qTables(r, cfg, plan, from, to) {
     const dose = num(o.p.nd) > 0 ? `${vnNum(num(o.p.nd))} ${unit}/100 lít — tổng ${vnNum(o.ml)} ${unit}${o.area ? ` (${vnNum(o.ml / o.area)} ${unit}/ha)` : ""}` : `Theo nhãn — ${o.w} lít nước`;
     return { d: fmt(o.d), p: [o.p.ten, `(${o.p.hoatChat})`], dose, tg: [[...o.tg].join("; "), [...o.tgc].join("；")], lots: `${o.lots.size} lô / ${vnNum(o.area)} ha`, phi: isPesticide(o.p) ? String(o.p.phi ?? "–") : "–" };
   });
-  return { rows, pest, draft: allMons.length > mons.length };
+  return { rows, pest, draft: wait };
 }
 // ---- appendix photos: 6 groups in the order of the approved dossiers; several photos per group
 const Q_PH = [
@@ -2111,7 +2225,7 @@ function buildQ(r, cfg, plan, from, to) {
   const l2 = r.qLang === "en" ? "en" : "cn", EN = l2 === "en" && !VN_ONLY, VO = VN_ONLY;
   const A = qAuto(r, cfg, plan, from, to), V = k => qGet(r, A, k, l2);
   const T = qTables(r, cfg, plan, from, to);
-  const FULL = 17.6, W = cmT(FULL), LB = "1F6FB2";
+  const FULL = 18, W = cmT(FULL), LB = "1F6FB2";
   const f_ = k => QF.find(x => x[0] === k);
   const run = (text, o = {}) => new D.TextRun({ text: vo(text), size: o.s || 19, font: TNR, bold: o.b, italics: o.i, color: o.c });
   // labels: Chinese / Vietnamese (English added only for the Vietnamese + English version)
@@ -2150,14 +2264,14 @@ function buildQ(r, cfg, plan, from, to) {
   ch.push(secTitle(3), kvTable(["svghChinh", "svghPhu"]));
   ch.push(secTitle(4));
   ch.push(para(tri("中方关注的有害生物在该种植场的发生情况、监测情况", "Tình hình phát sinh và giám sát sinh vật gây hại Trung Quốc quan tâm", "Occurrence and monitoring of pests concerned by China"), { s: 9.5, b: true, after: 2, keep: true }));
-  const yn = v => v ? (VO ? v : `${v} / ${YN_L[v][l2]}`) : "";
+  const yn = v => v ? (YN_L[v] ? (VO ? v : `${v} / ${YN_L[v][l2]}`) : v) : "";
   ch.push(tbl([hd("有害生物名称", "Loài sinh vật gây hại", "Name of pests"), hd("诱捕器数量", "Số bẫy", "Number of traps"), hd("监测结果", "Bắt được / phát hiện", "Monitoring results"), hd("检查次数", "Số lần kiểm tra", "Checks"), hd("是否发生", "Có phát hiện", "Did it happen"), hd("最近一次", "Lần gần nhất", "Latest")],
     T.rows.map(x => [VO ? [x.name[0]] : [x.name[0], EN ? x.name[2] : x.name[1]], x.bay, x.bat, x.lan, yn(x.ph), x.last]), [5.4, 2.2, 2.6, 2.4, 2.4, 2.6], 8.5, [1, 2, 3, 4, 5]));
   ch.push(para("", { after: 4 }), kvTable(["coQT", "coHS", "phuongPhap", "ghiChuGS", "vanDeKhac"]));
   ch.push(secTitle(5), kvTable(["veSinh", "canhTac", "sinhVatLy", "hoaHoc"]));
   ch.push(para(tri("农药使用情况（提供防治记录）", "Tình hình sử dụng thuốc BVTV (cung cấp hồ sơ phòng trừ)", "Pesticide use (provide control records)"), { s: 9.5, b: true, before: 6, after: 2, keep: true }));
   ch.push(tbl([hd("时间", "Ngày", "Time"), hd("农药品种（有效成分）", "Thuốc (hoạt chất)", "Pesticide"), hd("使用量", "Liều lượng — tổng", "Usage"), hd("靶标生物", "Đối tượng phòng trừ", "Target"), hd("地块", "Số lô", "Lots"), hd("安全间隔期（天）", "Cách ly (ngày)", "PHI (days)")],
-    T.pest.length ? T.pest.map(x => [x.d, x.p, x.dose, EN || VO ? [x.tg[0]] : x.tg, x.lots, x.phi]) : [["", "", "", "", "", ""]], [2, 3.6, 4, 3.8, 2.4, 1.8], 8, [0, 4, 5]));
+    T.pest.length ? T.pest.map(x => [x.d, x.p, x.dose, EN || VO ? [x.tg[0]] : x.tg, x.lots, x.phi]) : [["", "", "", "", "", ""]], [1000, 1900, 1750, 3700, 1000, 857].map(x => x / 567), 8, [0, 4, 5]));
   ch.push(para("", { after: 4 }), kvTable(["ghiChuThuoc"]));
   ch.push(secTitle(6), kvTable(["dangKy", "kiemTraTrongVu", "kiemTraTruocThu", "bienPhapTQ", "khacPhuc"]));
   ch.push(secTitle(7), kvTable(["kyThuat", "daoTao", "daoTaoGhiChu", "cdPhan", "cdPhanGhiChu", "cdDatNuoc", "cdDatNuocGhiChu", "thuHoach", "sanXuat", "sanLuong", "thoiGian"].filter(k => !k.endsWith("GhiChu") || V(k)[0])));
@@ -2391,6 +2505,7 @@ const QT_MV = [
   ["Dung tích bình/phuy pha thuốc (lít)", c => c.spray.binh, (c, v) => c.spray.binh = num(v)],
   ["Kiểm tra bẫy, sâu bệnh định kỳ mỗi (ngày)", c => c.monitor.every, (c, v) => c.monitor.every = num(v)],
   ["Lần kiểm tra đầu: ngày thứ … của vụ", c => c.monitor.start, (c, v) => c.monitor.start = num(v)],
+  ["Thay mồi pheromone, vệ sinh bẫy khoảng mỗi (ngày)", c => c.monitor.lure, (c, v) => c.monitor.lure = num(v)],
   ["Nội dung kiểm tra định kỳ (tiếng Việt)", c => c.monitor.vn, (c, v) => c.monitor.vn = String(v).trim()],
   ["Nội dung kiểm tra định kỳ (tiếng Trung)", c => c.monitor.cn, (c, v) => c.monitor.cn = String(v).trim()],
   ["Điều tra 5 điểm chéo góc mỗi (ngày)", c => c.survey.every, (c, v) => c.survey.every = num(v)],
@@ -2573,6 +2688,7 @@ function renderQuyTrinh() {
       { onChange: save, newRow: () => ({ id: uid(), pest: cfg.pests[0]?.id || "", stage: cfg.stages[0]?.id || "", offset: 0, muc: "Thấp", xuLy: "thucong", prod: "", thoiTiet: "", soLuong: "", lots: "" }) })));
   el.append(h("div", { class: "card" }, h("h2", {}, "Giám sát ISPM 6"), h("div", { class: "grid" },
     fld("Kiểm tra bẫy, sâu bệnh định kỳ: mỗi (ngày)", "every", cfg.monitor, "number"), fld("Lần kiểm tra đầu: ngày thứ … của vụ", "start", cfg.monitor, "number"),
+    fld("Thay mồi pheromone, vệ sinh bẫy: khoảng mỗi (ngày), theo nhãn mồi", "lure", cfg.monitor, "number"),
     fld("Nội dung kiểm tra định kỳ (VN)", "vn", cfg.monitor), fld("Nội dung kiểm tra định kỳ (TQ)", "cn", cfg.monitor),
     fld("Điều tra 5 điểm chéo góc: khoảng mỗi (ngày), làm cùng ngày kiểm tra định kỳ", "every", cfg.survey, "number")),
     h("h3", {}, "Bẫy đặt trên mỗi lô (tọa độ bẫy = tọa độ GPS của lô)"),
@@ -2881,7 +2997,7 @@ function renderXuat() {
     FORCE_DRAFT = blockers.length > 0; SKIP_PENDING = !FORCE_DRAFT;
     const notes = [];
     if (official) notes.push("• Tệp chính thức: đã đủ các mục bắt buộc. Vẫn nên rà lại thông tin, nhất là cơ sở đóng gói, mã và khoảng cách trong phiếu khảo sát, trước khi ký và nộp.");
-    if (isDraft && SKIP_PENDING && (which == null || which === 5)) notes.push(`• ${nMonLeft} lần kiểm tra chưa nhập kết quả sẽ không có trong hồ sơ (không tự điền sâu bệnh). Bật “Mặc định không phát hiện” nếu các lần đó đã kiểm tra và không thấy gì.`);
+    if (isDraft && SKIP_PENDING && (which == null || which === 5)) notes.push(`• ${nMonLeft} lần kiểm tra chưa nhập kết quả: hồ sơ ISPM 6 ghi các lần này là lịch dự kiến, để trống kết quả (không tự điền sâu bệnh, số ruồi), và bộ hồ sơ in chữ BẢN NHÁP. Bật “Mặc định không phát hiện” nếu các lần đó đã kiểm tra và không thấy gì.`);
     if (isDraft && !SKIP_PENDING && (which == null || which === 5)) notes.push("• Đây là BẢN NHÁP: xem lại các nội dung bôi đỏ trong hồ sơ (lô còn lần kiểm tra chưa nhập kết quả, các mục cần bổ sung) trước khi dùng.");
     if (withQ) notes.push(`• Phiếu khảo sát dùng các nội dung đã lưu${r.qExport ? ` từ lần xuất gần nhất (${r.qExport})` : ""}. Kiểm tra và sửa nếu cần, nhất là cơ sở đóng gói, mã cơ sở đóng gói và khoảng cách (bôi đỏ trong phiếu).`);
     if (notes.length && !await ask(notes.join("\n\n") + "\n\nTiếp tục tải?")) return;
@@ -2892,10 +3008,10 @@ function renderXuat() {
       const { files, tag } = buildDocs(r, cfg, pl, X.from, X.to);
       if (which === 5 || (which == null && X.withQ !== false)) files.push([`06_Phieu_khao_sat_vung_trong_${tag}.docx`, buildQ(r, cfg, pl, X.from, X.to)]);
       if (withQ) { r.qExport = dmy(todayDn()); persist("regions", r.id); }
-      if (which != null) { const [n, d] = files[which]; await saveFile(n, await D.Packer.toBlob(d)); }
+      if (which != null) { const [n, d] = files[which]; await saveFile(n, await docBlob(n, d)); }
       else {
         const zip = new JSZip();
-        for (const [n, d] of files) zip.file(n, await D.Packer.toBlob(d));
+        for (const [n, d] of files) zip.file(n, await docBlob(n, d));
         await saveFile(`Ho_so_MSVT_${tag}.zip`, await zip.generateAsync({ type: "blob" }));
       }
     } catch (e) { console.error(e); toast("Lỗi tạo file: " + e.message); }
@@ -3150,12 +3266,14 @@ function renderXuat() {
         s.addEventListener("change", () => upd(x => { x.obs = { ...(x.obs || {}), [p.id]: s.value }; })); return h("td", {}, s); });
       const fl = h("input", { type: "number", min: 0, value: m.flyEd ?? "", placeholder: "chưa nhập", class: m.flyEd == null ? "miss" : "" }); fl.style.width = "80px";
       fl.addEventListener("change", () => upd(x => { if (fl.value === "") delete x.fly; else x.fly = Math.max(0, Math.round(num(fl.value))); }));
+      const lu = h("input", { type: "checkbox", checked: !!E.lure, title: "Hôm kiểm tra này đã thay mồi pheromone và vệ sinh bẫy (ghi vào mục 4 của hồ sơ ISPM 6)" });
+      lu.addEventListener("change", () => upd(x => { if (lu.checked) x.lure = 1; else delete x.lure; }));
       const ok = h("button", { class: "btn sm", title: "Đã kiểm tra ngoài vườn: không thấy sâu bệnh, bẫy 0 ruồi", onclick: () => upd(x => { x.obs = x.obs || {}; x.fly = x.fly ?? 0; }) }, "Không phát hiện");
       const rs = h("button", { class: "btn sm", title: "Xóa kết quả đã nhập của lần này", onclick: () => upd(x => { delete x.obs; delete x.fly; }) }, "↺");
-      return h("tr", {}, h("td", {}, fmt(m.d), h("div", { class: "muted" }, m.autoNo ? "mặc định: không phát hiện" : m.entered ? "đã nhập" : m.d > todayDn() ? "chưa đến ngày" : "mẫu – chưa nhập")), h("td", {}, m.stage.vn), ...cells, h("td", {}, fl), h("td", {}, m.entered ? null : ok, rs));
+      return h("tr", {}, h("td", {}, fmt(m.d), h("div", { class: "muted" }, m.autoNo ? "mặc định: không phát hiện" : m.entered ? "đã nhập" : m.d > todayDn() ? "chưa đến ngày" : "mẫu – chưa nhập")), h("td", {}, m.stage.vn), ...cells, h("td", {}, fl), h("td", { style: "text-align:center" }, lu), h("td", {}, m.entered ? null : ok, rs));
     }));
     obsBox.replaceChildren(h("div", { class: "tw", style: "margin-top:8px;max-height:520px;overflow:auto" }, h("table", { class: "t" },
-      h("thead", {}, h("tr", {}, h("th", {}, "Ngày kiểm tra"), h("th", {}, "Giai đoạn"), PE.map(p => h("th", { title: p.vn }, p.vn.replace(/\s*\(.*\)$/, ""))), h("th", {}, "Ruồi đục quả (bẫy)"), h("th", {}, ""))), tb)),
+      h("thead", {}, h("tr", {}, h("th", {}, "Ngày kiểm tra"), h("th", {}, "Giai đoạn"), PE.map(p => h("th", { title: p.vn }, p.vn.replace(/\s*\(.*\)$/, ""))), h("th", {}, "Ruồi đục quả (bẫy)"), h("th", { title: "Đã thay mồi pheromone, vệ sinh bẫy hôm đó" }, "Thay mồi"), h("th", {}, ""))), tb)),
       h("p", { class: "muted" }, `${mons.length} lần kiểm tra, đã nhập ${mons.filter(m => m.entered).length}. Dòng mờ là diễn biến mẫu (kế hoạch), chưa phải kết quả kiểm tra; chỉ cần chọn một ô hoặc nhập số ruồi là dòng đó thành kết quả thực tế.`));
   }
   el.append(h("div", { class: "card" }, h("h2", {}, "Kết quả kiểm tra sâu bệnh thực tế của lô"),
