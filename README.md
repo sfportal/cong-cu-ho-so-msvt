@@ -32,3 +32,16 @@ Tab 3, thẻ "Xuất nhật ký canh tác sang FarmBase": chọn file NKCT xuấ
 - Dữ liệu và ảnh được lưu trên trình duyệt của máy đang dùng (IndexedDB), không gửi lên máy chủ. Máy khác hoặc trình duyệt khác sẽ không thấy.
 - Dùng mục Sao lưu JSON để chuyển dữ liệu sang máy khác (ảnh không nằm trong file sao lưu).
 - Kết quả bẫy và sâu bệnh chỉ lấy từ số liệu người dùng nhập; hồ sơ còn dùng dữ liệu mẫu sẽ in chữ BẢN NHÁP.
+
+## Hồ sơ ISPM 6 (file 04) và nhịp giám sát
+
+- File 04 tách theo từng lô của từng hộ, ghi "Hộ … – Lô số N" (N trùng số thứ tự lô ở phiếu 06), mã bẫy B1, B2, B3; không dùng mã lô hệ thống.
+- Mỗi lô có 4 mục: danh sách bẫy, kiểm tra bẫy, điều tra 5 điểm, thay mồi pheromone và vệ sinh bẫy. File 04 ghi đủ mọi lần kiểm tra theo lịch ở cả chế độ Đầy đủ và Thu gọn.
+- Lần kiểm tra chưa nhập kết quả ghi là "Dự kiến, chờ xác nhận", để trống số ruồi và kết quả; công cụ không tự ghi "không phát hiện" hay "đã thay mồi". Bộ hồ sơ còn lần chưa nhập thì in chữ BẢN NHÁP.
+- Ngày thay mồi dự kiến lấy theo lịch, khoảng 8 tuần/lần (sửa ở tab Quy trình, mục Giám sát ISPM 6). Ngày thay thật lấy từ ô "Thay mồi" ở bảng kết quả kiểm tra của lô.
+- Câu chữ ghi tần suất mềm: kiểm tra bẫy "khoảng 2 tuần/lần", thay mồi "khoảng 8 tuần/lần hoặc theo nhãn mồi", điều tra 5 điểm "khoảng 4 tuần/lần".
+- Nhật ký canh tác (01) và nhật ký ra vào (05) không liệt kê các lần chỉ kiểm tra bẫy mà không phát hiện gì; các lần đó nằm ở file 04. Phiếu 06: số lần kiểm tra ruồi đục quả = số lần kiểm tra bẫy, rệp sáp = số đợt điều tra 5 điểm.
+
+## Định dạng in
+
+Times New Roman, chữ Hán SimSun; bảng rộng bằng khổ chữ của trang; chữ trong bảng 7,5 (file 01, 03) hoặc 8; lề trái/phải 1,5 cm, trên/dưới 1,3 cm; tiêu đề đi liền bảng.
